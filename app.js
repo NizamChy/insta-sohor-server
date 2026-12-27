@@ -48,6 +48,22 @@ const postFields = (body = {}) =>
     Object.entries(POST_FIELDS).map(([field, max]) => [field, text(body[field], field, max)])
   );
 
+// Only plain strings reach the query, and search text is escaped before it becomes a pattern.
+const postFilter = ({ category, search }) => {
+  const filter = {};
+  if (typeof category === "string" && category && category !== "All") filter.category = category;
+  if (typeof search === "string" && search.trim()) {
+    const literal = search.trim().slice(0, 200).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    filter.title = { $regex: literal, $options: "i" };
+  }
+  return filter;
+};
+
+const wholeNumber = (value, fallback, max) => {
+  const n = Number.parseInt(value, 10);
+  return n >= 1 ? Math.min(n, max) : fallback;
+};
+
 // Emails identify owners in the database but never leave the server.
 const publicDoc = ({ userEmail, commenterEmail, ownerEmail, ...doc }, user) => ({
   ...doc,
@@ -127,8 +143,17 @@ function createApp({ posts, comments, wishlist, limits, ping, verifyToken }) {
   }));
 
   app.get("/allposts", optionalAuth, handle(async (req, res) => {
-    const all = await posts.find().toArray();
-    res.send(all.map((post) => publicDoc(post, req.user)));
+    const visible = (list) => list.map((post) => publicDoc(post, req.user));
+    if (req.query.page === undefined) return res.send(visible(await posts.find().toArray()));
+
+    const page = wholeNumber(req.query.page, 1, 10000);
+    const limit = wholeNumber(req.query.limit, 9, 50);
+    const filter = postFilter(req.query);
+    const [found, total] = await Promise.all([
+      posts.find(filter).sort({ timestamp: -1, _id: -1 }).skip((page - 1) * limit).limit(limit).toArray(),
+      posts.countDocuments(filter),
+    ]);
+    res.send({ posts: visible(found), total });
   }));
 
   app.get("/allposts/:id", optionalAuth, handle(async (req, res) => {

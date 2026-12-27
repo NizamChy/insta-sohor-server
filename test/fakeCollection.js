@@ -2,7 +2,33 @@
 const { ObjectId } = require("mongodb");
 
 const matches = (doc, query) =>
-  Object.entries(query).every(([key, value]) => String(doc[key]) === String(value));
+  Object.entries(query).every(([key, value]) =>
+    value?.$regex !== undefined
+      ? new RegExp(value.$regex, value.$options).test(doc[key])
+      : String(doc[key]) === String(value)
+  );
+
+// MongoDB sorts every date after every string.
+const rank = (v) => [v instanceof Date ? 1 : 0, v instanceof Date ? v.getTime() : String(v)];
+const compare = (a, b) => {
+  const [x, y] = [rank(a), rank(b)];
+  if (x[0] !== y[0]) return x[0] - y[0];
+  return x[1] > y[1] ? 1 : x[1] < y[1] ? -1 : 0;
+};
+
+const cursor = (list) => ({
+  sort: (order) =>
+    cursor([...list].sort((a, b) => {
+      for (const [key, direction] of Object.entries(order)) {
+        const result = compare(a[key], b[key]) * direction;
+        if (result) return result;
+      }
+      return 0;
+    })),
+  skip: (n) => cursor(list.slice(n)),
+  limit: (n) => cursor(list.slice(0, n)),
+  toArray: async () => list,
+});
 
 function fakeCollection() {
   const docs = [];
@@ -23,7 +49,8 @@ function fakeCollection() {
   };
   return {
     docs,
-    find: (query = {}) => ({ toArray: async () => docs.filter((d) => matches(d, query)) }),
+    find: (query = {}) => cursor(docs.filter((d) => matches(d, query))),
+    countDocuments: async (query = {}) => docs.filter((d) => matches(d, query)).length,
     findOne: async (query) => docs.find((d) => matches(d, query)) ?? null,
     insertOne: async (doc) => ({ acknowledged: true, insertedId: insert(doc) }),
     updateOne: async (query, update, options = {}) => {
