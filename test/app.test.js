@@ -206,6 +206,32 @@ test("too many writes from one account answer 429 without touching others", asyn
   assert.equal(await createPost("bob") !== undefined, true);
 });
 
+test("a page of posts comes newest first with the total, filtered on the server", async () => {
+  // Old posts keep their time as an ISO string, new ones as a date.
+  const post = (title, category, timestamp) =>
+    db.posts.insertOne({ title, category, timestamp, userEmail: "alice@example.test" });
+  await post("Old river", "Nature", "2023-01-01T00:00:00.000Z");
+  await post("Older hill", "Nature", "2022-01-01T00:00:00.000Z");
+  await post("New RIVER (2)", "Birds", new Date("2025-01-01"));
+  const titles = async (query) => {
+    const { body } = await call("GET", `/allposts?${query}`, { as: "alice" });
+    assert.doesNotMatch(JSON.stringify(body), /@example/);
+    return [body.total, body.posts.map((p) => p.title)];
+  };
+
+  assert.deepEqual(await titles("page=1&limit=2"), [3, ["New RIVER (2)", "Old river"]]);
+  assert.deepEqual(await titles("page=2&limit=2"), [3, ["Older hill"]]);
+  assert.deepEqual(await titles("page=1&search=river"), [2, ["New RIVER (2)", "Old river"]]);
+  assert.deepEqual(await titles("page=1&category=Nature&search=hill"), [1, ["Older hill"]]);
+  assert.deepEqual(await titles("page=1&category=All"), [3, ["New RIVER (2)", "Old river", "Older hill"]]);
+  // Search text is plain text, never a pattern.
+  assert.deepEqual(await titles("page=1&search=(2)"), [1, ["New RIVER (2)"]]);
+  assert.deepEqual(await titles("page=1&search=.*"), [0, []]);
+  assert.deepEqual(await titles("page=-4&limit=abc&category[$ne]=x"), [3, ["New RIVER (2)", "Old river", "Older hill"]]);
+  // Without a page the whole list still comes back, as before.
+  assert.equal((await call("GET", "/allposts")).body.length, 3);
+});
+
 test("a database failure answers 503 on data routes and health", async () => {
   server.close();
   const down = async () => { throw new Error("db down"); };
