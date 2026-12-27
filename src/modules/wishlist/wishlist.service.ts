@@ -15,7 +15,7 @@ export function wishlistService(wishlist: WishlistRepository, posts: PostsServic
       return saved.map((item) => publicDoc(shaped(item), user));
     },
     async add(postId: unknown, user: Owner) {
-      const { _id, ...post } = await posts.find(postId);
+      const { _id, likes, ...post } = await posts.find(postId);
       const result = await wishlist.save(user.email, user.uid, String(_id), post);
       return result.upsertedId ? { insertedId: result.upsertedId } : { alreadyAdded: true };
     },

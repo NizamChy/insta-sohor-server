@@ -29,9 +29,9 @@ const postFilter = ({ search }: PostQuery): Filter<PostDoc> => {
   return { text: { $regex: literal, $options: "i" } };
 };
 
-// Blog-era fields stay in the database but are no longer sent.
+// Blog-era fields stay in the database but are no longer sent, and neither is who liked.
 export const shaped = <T extends PostDoc>(post: T) => {
-  const { title, category, descriptionSummary, descriptionDetail, ...rest } = post;
+  const { title, category, descriptionSummary, descriptionDetail, likes, ...rest } = post;
   return { ...rest, text: postText(post) };
 };
 
@@ -42,8 +42,18 @@ export function postsService(
   authors: Authors,
   cloudinary?: CloudinaryConfig,
 ) {
-  const show = async (found: PostDoc[], user?: AuthUser) =>
-    (await authors(found, "userPhotoURL")).map((post) => publicDoc(shaped(post), user));
+  const likeState = (likes: string[] = [], user?: AuthUser) => ({
+    likeCount: likes.length,
+    likedByMe: Boolean(user && likes.includes(user.uid)),
+  });
+  const show = async (found: PostDoc[], user?: AuthUser) => {
+    const counts = await comments.countByPost(found.map((post) => String(post._id)));
+    return (await authors(found, "userPhotoURL")).map((post) => ({
+      ...publicDoc(shaped(post), user),
+      ...likeState(post.likes, user),
+      commentCount: counts.get(String(post._id)) ?? 0,
+    }));
+  };
   const paged = async (filter: Filter<PostDoc>, page: number, limit: number, user?: AuthUser) => {
     const { found, total } = await posts.page(filter, page, limit);
     return { posts: await show(found, user), total };
@@ -123,6 +133,11 @@ export function postsService(
       await wishlist.removeForPost(String(post._id));
       await discard(post.image, user.uid);
       return result;
+    },
+    async setLike(id: unknown, liked: boolean, user: Owner) {
+      const { _id } = await find(id);
+      await (liked ? posts.like(_id, user.uid) : posts.unlike(_id, user.uid));
+      return likeState((await find(id)).likes, user);
     },
     photoSignature(user: Owner) {
       return postPhotoUpload(storage(), user.uid);

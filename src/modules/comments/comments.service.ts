@@ -16,9 +16,6 @@ export function commentsService(comments: CommentsRepository, posts: PostsServic
     },
     async create(postId: unknown, text: string, user: Owner) {
       const post = await posts.find(postId);
-      if (owns(post, user)) {
-        throw new HttpError(403, "You can't comment on your own post yet");
-      }
       const doc = {
         name: user.name || user.email,
         commenterEmail: user.email,

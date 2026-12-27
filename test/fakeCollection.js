@@ -59,6 +59,10 @@ function fakeCollection() {
       const doc = docs.find((d) => matches(d, query));
       if (doc) {
         Object.assign(doc, update.$set);
+        for (const [key, value] of Object.entries(update.$addToSet ?? {}))
+          doc[key] = [...new Set([...(doc[key] ?? []), value])];
+        for (const [key, value] of Object.entries(update.$pull ?? {}))
+          doc[key] = (doc[key] ?? []).filter((item) => item !== value);
         return { matchedCount: 1, modifiedCount: update.$set ? 1 : 0, upsertedId: null };
       }
       const upsertedId = options.upsert ? insert({ ...query, ...update.$set, ...update.$setOnInsert }) : null;

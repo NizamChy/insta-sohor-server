@@ -21,6 +21,8 @@ export function postsRepository(posts: Collections["posts"]) {
     countWithImage: (image: string) => posts.countDocuments({ image }),
     insert: (post: PostDoc) => posts.insertOne(post),
     update: (_id: ObjectId, fields: Partial<PostDoc>) => posts.updateOne({ _id }, { $set: fields }),
+    like: (_id: ObjectId, uid: string) => posts.updateOne({ _id }, { $addToSet: { likes: uid } }),
+    unlike: (_id: ObjectId, uid: string) => posts.updateOne({ _id }, { $pull: { likes: uid } }),
     remove: (_id: ObjectId) => posts.deleteOne({ _id }),
   };
 }

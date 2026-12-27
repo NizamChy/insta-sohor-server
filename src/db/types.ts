@@ -16,6 +16,8 @@ export interface PostDoc {
   // Old posts keep their time as an ISO string, new ones as a date.
   timestamp: Date | string;
   updatedAt?: Date;
+  // The uids of the accounts that liked the post. Only the count leaves the server.
+  likes?: string[];
 }
 
 export interface CommentDoc {

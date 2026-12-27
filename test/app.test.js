@@ -123,10 +123,9 @@ test("deleting a post also removes its comments and wishlist entries", async () 
   assert.equal(db.wishlist.docs.length, 0);
 });
 
-test("comments: not on own post, not empty, filtered by post, deleted only by writer", async () => {
+test("comments: also on own post, not empty, filtered by post, deleted only by writer", async () => {
   const id = await createPost();
   const other = await createPost();
-  assert.equal((await call("POST", "/comment", { as: "alice", body: { postId: id, comment: "x" } })).status, 403);
   assert.equal((await call("POST", "/comment", { as: "bob", body: { postId: id, comment: " " } })).status, 400);
 
   const made = await call("POST", "/comment", { as: "bob", body: { postId: id, comment: "Nice" } });
@@ -367,4 +366,40 @@ test("a new account can set its name and photo before verifying, but nothing els
   assert.equal((await call("POST", "/me/avatar/signature", { as: "carol" })).status, 200);
   const res = await call("PUT", "/me/basics", { as: "carol", body: { name: "Carol B", photo: url, username: "carolb" } });
   assert.deepEqual([res.body.name, res.body.photo, res.body.username], ["Carol B", url, null]);
+});
+
+test("a like counts once per account, can be taken back, and never shows who liked", async () => {
+  const id = await createPost("alice");
+  const like = (method, as) => call(method, `/allposts/${id}/like`, { as });
+
+  assert.equal((await like("PUT")).status, 401);
+  assert.equal((await like("PUT", "carol")).status, 403);
+  await like("PUT", "bob");
+  assert.deepEqual((await like("PUT", "bob")).body, { likeCount: 1, likedByMe: true });
+  assert.deepEqual((await like("PUT", "alice")).body, { likeCount: 2, likedByMe: true });
+  assert.deepEqual((await like("DELETE", "alice")).body, { likeCount: 1, likedByMe: false });
+
+  const seen = (await call("GET", `/allposts/${id}`, { as: "bob" })).body;
+  assert.equal(seen.likeCount, 1);
+  assert.equal(seen.likedByMe, true);
+  assert.equal(seen.likes, undefined);
+  const guest = (await call("GET", "/allposts?page=1")).body.posts[0];
+  assert.equal(guest.likedByMe, false);
+  assert.equal(guest.likes, undefined);
+
+  await call("POST", "/wishlist", { as: "alice", body: { postId: id } });
+  assert.equal(db.wishlist.docs[0].likes, undefined);
+
+  const unknown = new ObjectId().toString();
+  assert.equal((await call("PUT", `/allposts/${unknown}/like`, { as: "bob" })).status, 404);
+});
+
+test("the author can comment on their own post, and posts carry the comment count", async () => {
+  const id = await createPost("alice");
+  for (const as of ["alice", "bob"]) {
+    const res = await call("POST", "/comment", { as, body: { postId: id, comment: "Hi" } });
+    assert.equal(res.status, 200);
+  }
+  assert.equal((await call("GET", `/allposts/${id}`)).body.commentCount, 2);
+  assert.equal((await call("GET", "/allposts?page=1")).body.posts[0].commentCount, 2);
 });
