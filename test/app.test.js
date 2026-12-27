@@ -127,7 +127,8 @@ test("comments: not on own post, not empty, filtered by post, deleted only by wr
   assert.equal((await call("POST", "/comment", { as: "bob", body: { postId: id, comment: " " } })).status, 400);
 
   const made = await call("POST", "/comment", { as: "bob", body: { postId: id, comment: "Nice" } });
-  assert.equal(made.body.comment.commenterEmail, "bob@example.test");
+  assert.equal(made.body.comment.isMine, true);
+  assert.equal(db.comments.docs[0].commenterEmail, "bob@example.test");
   await call("POST", "/comment", { as: "bob", body: { postId: other, comment: "Other" } });
   assert.equal((await call("GET", `/comment?postId=${id}`)).body.length, 1);
   assert.equal((await call("GET", "/comment")).body.length, 2);
@@ -152,6 +153,26 @@ test("each user has a private wishlist without duplicates", async () => {
 
   assert.equal((await call("DELETE", `/wishlist/${item._id}`, { as: "alice" })).status, 404);
   assert.equal((await call("DELETE", `/wishlist/${item._id}`, { as: "bob" })).body.deletedCount, 1);
+});
+
+test("no response carries an email; isMine tells the owner instead", async () => {
+  const id = await createPost();
+  await call("POST", "/comment", { as: "bob", body: { postId: id, comment: "Nice" } });
+  await call("POST", "/wishlist", { as: "bob", body: { postId: id } });
+
+  for (const as of [undefined, "alice", "bob", "mallory"]) {
+    for (const path of ["/allposts", `/allposts/${id}`, "/comment"]) {
+      const res = await call("GET", path, { as });
+      assert.equal(res.status, 200, path);
+      assert.doesNotMatch(JSON.stringify(res.body), /@example/, `${path} as ${as}`);
+    }
+  }
+  assert.doesNotMatch(JSON.stringify((await call("GET", "/wishlist", { as: "bob" })).body), /@example/);
+
+  assert.equal((await call("GET", `/allposts/${id}`, { as: "alice" })).body.isMine, true);
+  assert.equal((await call("GET", `/allposts/${id}`, { as: "bob" })).body.isMine, false);
+  assert.equal((await call("GET", "/comment", { as: "bob" })).body[0].isMine, true);
+  assert.equal((await call("GET", "/comment")).body[0].isMine, false);
 });
 
 test("a database failure answers 503 on data routes and health", async () => {

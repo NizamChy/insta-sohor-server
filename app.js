@@ -46,6 +46,12 @@ const postFields = (body = {}) =>
     Object.entries(POST_FIELDS).map(([field, max]) => [field, text(body[field], field, max)])
   );
 
+// Emails identify owners in the database but never leave the server.
+const publicDoc = ({ userEmail, commenterEmail, ownerEmail, ...doc }, user) => ({
+  ...doc,
+  isMine: Boolean(user?.email) && user.email === (ownerEmail ?? commenterEmail ?? userEmail),
+});
+
 function createApp({ posts, comments, wishlist, ping, verifyToken }) {
   const app = express();
   app.use(cors({ origin: ALLOWED_ORIGINS }));
@@ -60,6 +66,13 @@ function createApp({ posts, comments, wishlist, ping, verifyToken }) {
       return next(new HttpError(401, "Please log in again"));
     }
     if (!req.user.email) return next(new HttpError(401, "Your account has no email"));
+    next();
+  };
+
+  // Reading is public; a valid token only adds the isMine flags.
+  const optionalAuth = async (req, res, next) => {
+    const [scheme, token] = (req.headers.authorization || "").split(" ");
+    if (scheme === "Bearer" && token) req.user = await verifyToken(token).catch(() => undefined);
     next();
   };
 
@@ -83,12 +96,13 @@ function createApp({ posts, comments, wishlist, ping, verifyToken }) {
     res.send({ ok: true });
   }));
 
-  app.get("/allposts", handle(async (req, res) => {
-    res.send(await posts.find().toArray());
+  app.get("/allposts", optionalAuth, handle(async (req, res) => {
+    const all = await posts.find().toArray();
+    res.send(all.map((post) => publicDoc(post, req.user)));
   }));
 
-  app.get("/allposts/:id", handle(async (req, res) => {
-    res.send(await findPost(req.params.id));
+  app.get("/allposts/:id", optionalAuth, handle(async (req, res) => {
+    res.send(publicDoc(await findPost(req.params.id), req.user));
   }));
 
   app.post("/allposts", auth, handle(async (req, res) => {
@@ -116,10 +130,11 @@ function createApp({ posts, comments, wishlist, ping, verifyToken }) {
     res.send(result);
   }));
 
-  app.get("/comment", handle(async (req, res) => {
+  app.get("/comment", optionalAuth, handle(async (req, res) => {
     const { postId } = req.query;
     const query = typeof postId === "string" ? { postId } : {};
-    res.send(await comments.find(query).toArray());
+    const found = await comments.find(query).toArray();
+    res.send(found.map((comment) => publicDoc(comment, req.user)));
   }));
 
   app.post("/comment", auth, handle(async (req, res) => {
@@ -139,7 +154,7 @@ function createApp({ posts, comments, wishlist, ping, verifyToken }) {
       timestamp: new Date(),
     };
     const result = await comments.insertOne(doc);
-    res.send({ ...result, comment: { ...doc, _id: result.insertedId } });
+    res.send({ ...result, comment: publicDoc({ ...doc, _id: result.insertedId }, req.user) });
   }));
 
   app.delete("/comment/:id", auth, handle(async (req, res) => {
@@ -153,7 +168,9 @@ function createApp({ posts, comments, wishlist, ping, verifyToken }) {
   }));
 
   app.get("/wishlist", auth, handle(async (req, res) => {
-    res.send(await wishlist.find({ ownerEmail: req.user.email }).toArray());
+    const saved = await wishlist.find({ ownerEmail: req.user.email }).toArray();
+    // A saved copy also carries the author's email, so both are removed.
+    res.send(saved.map((item) => publicDoc(item, req.user)));
   }));
 
   app.post("/wishlist", auth, handle(async (req, res) => {
