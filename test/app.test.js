@@ -403,3 +403,15 @@ test("the author can comment on their own post, and posts carry the comment coun
   assert.equal((await call("GET", `/allposts/${id}`)).body.commentCount, 2);
   assert.equal((await call("GET", "/allposts?page=1")).body.posts[0].commentCount, 2);
 });
+
+test("the post's author can delete anyone's comment on it, but a third account cannot", async () => {
+  const id = await createPost("bob");
+  const comment = async () =>
+    (await call("POST", "/comment", { as: "alice", body: { postId: id, comment: "Hi" } })).body.insertedId;
+  const remove = async (commentId, as) => (await call("DELETE", `/comment/${commentId}`, { as })).status;
+
+  assert.equal(await remove(await comment(), "bob"), 200);
+  users.dave = { uid: "uid-dave", email: "dave@example.test", name: "Dave", emailVerified: true };
+  assert.equal(await remove(await comment(), "dave"), 403);
+  delete users.dave;
+});

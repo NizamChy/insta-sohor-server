@@ -35,7 +35,10 @@ export function commentsService(comments: CommentsRepository, posts: PostsServic
       const _id = toId(id);
       const comment = await comments.findById(_id);
       if (!comment) throw new HttpError(404, "Comment not found");
-      if (!owns(comment, user)) throw new HttpError(403, "This is not your comment");
+      // A post's author may remove any comment on it.
+      if (!owns(comment, user) && !owns(await posts.find(comment.postId), user)) {
+        throw new HttpError(403, "This is not your comment");
+      }
       return comments.remove(_id);
     },
   };

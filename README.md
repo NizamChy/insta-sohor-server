@@ -32,7 +32,7 @@ Node.js 22, TypeScript, Express 5, Zod, MongoDB Atlas, `jose` for Firebase ID to
 | DELETE | `/allposts/:id` | owner | Delete a post with its comments, saved copies and photo |
 | GET | `/comment?postId=` | optional | Comments of a post |
 | POST | `/comment` | verified | Comment on a post (`postId`, `comment`) |
-| DELETE | `/comment/:id` | owner | Delete your comment |
+| DELETE | `/comment/:id` | owner | Delete your comment, or any comment on your post |
 | GET | `/me` | user | Your profile, created on first call |
 | PATCH | `/me` | verified | Change `username`, `name`, `bio` or `photo` |
 | POST | `/me/avatar/signature` | verified | Signed Cloudinary upload for your avatar |
