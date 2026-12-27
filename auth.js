@@ -13,8 +13,12 @@ async function verifyToken(token) {
     audience: projectId,
     algorithms: ["RS256"],
   });
-  // Email sign-ups are not verified, so identity is the account's email as Firebase holds it.
-  return { email: payload.email, name: payload.name, picture: payload.picture };
+  return {
+    email: payload.email,
+    emailVerified: payload.email_verified === true,
+    name: payload.name,
+    picture: payload.picture,
+  };
 }
 
 module.exports = { verifyToken };

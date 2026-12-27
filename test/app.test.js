@@ -5,8 +5,9 @@ const { createApp } = require("../app");
 const { fakeCollection } = require("./fakeCollection");
 
 const users = {
-  alice: { email: "alice@example.test", name: "Alice", picture: "a.png" },
-  bob: { email: "bob@example.test", name: "Bob", picture: "b.png" },
+  alice: { email: "alice@example.test", name: "Alice", picture: "a.png", emailVerified: true },
+  bob: { email: "bob@example.test", name: "Bob", picture: "b.png", emailVerified: true },
+  carol: { email: "carol@example.test", name: "Carol", picture: "c.png", emailVerified: false },
 };
 
 const draft = {
@@ -20,7 +21,7 @@ const draft = {
 let server, base, db;
 
 beforeEach(async () => {
-  db = { posts: fakeCollection(), comments: fakeCollection(), wishlist: fakeCollection() };
+  db = { posts: fakeCollection(), comments: fakeCollection(), wishlist: fakeCollection(), limits: fakeCollection() };
   const app = createApp({
     ...db,
     ping: async () => {},
@@ -175,11 +176,41 @@ test("no response carries an email; isMine tells the owner instead", async () =>
   assert.equal((await call("GET", "/comment")).body[0].isMine, false);
 });
 
+test("an unverified email cannot write posts or comments, but can read and save", async () => {
+  const id = await createPost();
+  const writes = [
+    ["POST", "/allposts", draft],
+    ["PUT", `/allposts/${id}`, draft],
+    ["DELETE", `/allposts/${id}`],
+    ["POST", "/comment", { postId: id, comment: "Hi" }],
+    ["DELETE", `/comment/${new ObjectId()}`],
+  ];
+  for (const [method, path, body] of writes) {
+    const res = await call(method, path, { as: "carol", body });
+    assert.equal(res.status, 403, `${method} ${path}`);
+    assert.match(res.body.message, /verify your email/i);
+  }
+  assert.equal(db.posts.docs.length, 1);
+  assert.equal((await call("GET", `/allposts/${id}`, { as: "carol" })).status, 200);
+  assert.equal((await call("POST", "/wishlist", { as: "carol", body: { postId: id } })).status, 200);
+});
+
+test("too many writes from one account answer 429 without touching others", async () => {
+  const id = await createPost();
+  const comment = (as) => call("POST", "/comment", { as, body: { postId: id, comment: "x" } });
+  for (let i = 0; i < 20; i++) assert.equal((await comment("bob")).status, 200, `comment ${i + 1}`);
+  const blocked = await comment("bob");
+  assert.equal(blocked.status, 429);
+  assert.equal(db.comments.docs.length, 20);
+  assert.equal((await call("POST", "/wishlist", { as: "bob", body: { postId: id } })).status, 200);
+  assert.equal(await createPost("bob") !== undefined, true);
+});
+
 test("a database failure answers 503 on data routes and health", async () => {
   server.close();
   const down = async () => { throw new Error("db down"); };
   const broken = { find: () => ({ toArray: down }) };
-  const app = createApp({ posts: broken, comments: broken, wishlist: broken, ping: down, verifyToken: down });
+  const app = createApp({ posts: broken, comments: broken, wishlist: broken, limits: broken, ping: down, verifyToken: down });
   await new Promise((resolve) => (server = app.listen(0, resolve)));
   base = `http://127.0.0.1:${server.address().port}`;
   assert.equal((await call("GET", "/allposts")).status, 503);
