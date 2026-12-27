@@ -414,3 +414,47 @@ test("the post's author can delete anyone's comment on it, but a third account c
   assert.equal(await remove(await comment(), "dave"), 403);
   delete users.dave;
 });
+
+const makeProfile = async (as, username) => {
+  await call("GET", "/me", { as });
+  await call("PATCH", "/me", { as, body: { username } });
+};
+
+test("follow and unfollow change the counts once, and never for yourself", async () => {
+  await makeProfile("alice", "alice_a");
+  await makeProfile("bob", "bob_b");
+  const follow = (method, name, as) => call(method, `/users/${name}/follow`, { as });
+
+  assert.equal((await follow("PUT", "bob_b")).status, 401);
+  assert.equal((await follow("PUT", "bob_b", "carol")).status, 403);
+  assert.equal((await follow("PUT", "alice_a", "alice")).status, 400);
+  assert.equal((await follow("PUT", "nobody", "alice")).status, 404);
+  await follow("PUT", "bob_b", "alice");
+  assert.deepEqual((await follow("PUT", "bob_b", "alice")).body, { followerCount: 1, isFollowing: true });
+
+  const bob = (await call("GET", "/users/bob_b", { as: "alice" })).body;
+  assert.equal(bob.followerCount, 1);
+  assert.equal(bob.followingCount, 0);
+  assert.equal(bob.isFollowing, true);
+  assert.equal(bob.following, undefined);
+  assert.equal((await call("GET", "/users/alice_a")).body.followingCount, 1);
+  assert.equal((await call("GET", "/users/bob_b")).body.isFollowing, false);
+
+  assert.deepEqual((await follow("DELETE", "bob_b", "alice")).body, { followerCount: 0, isFollowing: false });
+});
+
+test("the following feed holds only posts of followed people", async () => {
+  await makeProfile("alice", "alice_a");
+  await makeProfile("bob", "bob_b");
+  await createPost("alice");
+  const bobs = await createPost("bob");
+  const feed = (as) => call("GET", "/allposts?page=1&feed=following", { as });
+
+  assert.equal((await feed()).status, 401);
+  assert.deepEqual((await feed("alice")).body, { posts: [], total: 0 });
+  await call("PUT", "/users/bob_b/follow", { as: "alice" });
+  const { posts, total } = (await feed("alice")).body;
+  assert.equal(total, 1);
+  assert.equal(posts[0]._id, bobs);
+  assert.equal((await call("GET", "/allposts?page=1", { as: "alice" })).body.total, 2);
+});

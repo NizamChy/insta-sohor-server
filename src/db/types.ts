@@ -59,4 +59,6 @@ export interface UserDoc {
   updatedAt?: Date;
   // Set once the documents written under this email have been given the uid.
   claimedAt?: Date;
+  // The uids of the people this account follows.
+  following?: string[];
 }

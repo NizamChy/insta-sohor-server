@@ -36,7 +36,15 @@ export function createApp(deps: Dependencies) {
   const wishlist = wishlistRepository(deps.wishlist);
   const userStore = usersRepository(deps.users);
   const authors = authorsService(userStore);
-  const posts = postsService(postsRepository(deps.posts), comments, wishlist, authors, deps.cloudinary);
+  const followedBy = async (uid: string) => (await userStore.findByUid(uid))?.following ?? [];
+  const posts = postsService(
+    postsRepository(deps.posts),
+    comments,
+    wishlist,
+    authors,
+    followedBy,
+    deps.cloudinary,
+  );
   const users = usersService(userStore, deps, deps.cloudinary);
 
   const app = express();
@@ -49,7 +57,7 @@ export function createApp(deps: Dependencies) {
   app.use("/wishlist", wishlistRoutes(wishlistService(wishlist, posts, authors), guards, limit));
 
   app.use("/me", meRoutes(users, guards, limit));
-  app.use("/users", usersRoutes(users, posts, guards));
+  app.use("/users", usersRoutes(users, posts, guards, limit));
 
   app.use(notFound);
   app.use(errorHandler);

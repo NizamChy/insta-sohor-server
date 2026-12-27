@@ -67,8 +67,23 @@ export function usersService(users: UsersRepository, docs: Documents, cloudinary
     return cloudinary;
   };
 
+  const followState = async (target: UserDoc, viewerUid?: string) => {
+    const viewer = viewerUid ? await users.findByUid(viewerUid) : null;
+    return {
+      followerCount: await users.countFollowers(target.uid),
+      isFollowing: Boolean(viewer?.following?.includes(target.uid)),
+    };
+  };
+
   return {
     byUsername,
+    async setFollow(username: string, follow: boolean, user: Owner) {
+      const target = await byUsername(username);
+      if (target.uid === user.uid) throw new HttpError(400, "You can't follow yourself");
+      await ensure(user);
+      await (follow ? users.follow(user.uid, target.uid) : users.unfollow(user.uid, target.uid));
+      return followState(target, user.uid);
+    },
     async me(user: Owner) {
       return profile(await ensure(user));
     },
@@ -89,7 +104,12 @@ export function usersService(users: UsersRepository, docs: Documents, cloudinary
     },
     async publicProfile(username: string, viewer?: AuthUser) {
       const user = await byUsername(username);
-      return { ...profile(user), isMe: viewer?.uid === user.uid };
+      return {
+        ...profile(user),
+        isMe: viewer?.uid === user.uid,
+        followingCount: user.following?.length ?? 0,
+        ...(await followState(user, viewer?.uid)),
+      };
     },
     avatarSignature(user: Owner) {
       return avatarUpload(storage(), user.uid);

@@ -32,8 +32,22 @@ export function meRoutes(service: UsersService, { auth, verified }: Guards, limi
   return router;
 }
 
-export function usersRoutes(service: UsersService, posts: PostsService, { optionalAuth }: Guards) {
+export function usersRoutes(
+  service: UsersService,
+  posts: PostsService,
+  { auth, optionalAuth, verified }: Guards,
+  limit: Limit,
+) {
   const router = Router();
+  const follow = [auth, verified, limit("follow", 60, 10 * MINUTE)];
+
+  router.put("/:username/follow", follow, async (req: Request, res: Response) => {
+    res.send(await service.setFollow(String(req.params.username), true, currentUser(req)));
+  });
+
+  router.delete("/:username/follow", follow, async (req: Request, res: Response) => {
+    res.send(await service.setFollow(String(req.params.username), false, currentUser(req)));
+  });
 
   router.get("/:username", optionalAuth, async (req, res) => {
     res.send(await service.publicProfile(String(req.params.username), req.user));

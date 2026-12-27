@@ -32,6 +32,7 @@ Node.js 22, TypeScript, Express 5, Zod, MongoDB Atlas, `jose` for Firebase ID to
 | DELETE | `/allposts/:id` | owner | Delete a post with its comments, saved copies and photo |
 | GET | `/comment?postId=` | optional | Comments of a post |
 | POST | `/comment` | verified | Comment on a post (`postId`, `comment`) |
+| PUT, DELETE | `/users/:username/follow` | verified | Follow or unfollow a person |
 | DELETE | `/comment/:id` | owner | Delete your comment, or any comment on your post |
 | GET | `/me` | user | Your profile, created on first call |
 | PATCH | `/me` | verified | Change `username`, `name`, `bio` or `photo` |
@@ -42,6 +43,8 @@ Node.js 22, TypeScript, Express 5, Zod, MongoDB Atlas, `jose` for Firebase ID to
 | GET | `/wishlist` | user | Your saved posts |
 | POST | `/wishlist` | user | Save a post (`postId`) |
 | DELETE | `/wishlist/:id` | owner | Remove a saved post |
+
+`GET /allposts?page=1&feed=following` needs a login and returns only posts by people you follow.
 
 A post needs `text` (5000 characters at most) or a photo uploaded by its author. A comment may hold 2000 characters.
 

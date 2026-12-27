@@ -30,6 +30,9 @@ export function usersRepository(users: Collections["users"]) {
       await ready();
       await users.updateOne({ uid }, { $set: fields });
     },
+    follow: (uid: string, other: string) => users.updateOne({ uid }, { $addToSet: { following: other } }),
+    unfollow: (uid: string, other: string) => users.updateOne({ uid }, { $pull: { following: other } }),
+    countFollowers: (uid: string) => users.countDocuments({ following: uid }),
     moveToUid: (email: string, uid: string) => users.updateOne({ email }, { $set: { uid } }),
   };
 }

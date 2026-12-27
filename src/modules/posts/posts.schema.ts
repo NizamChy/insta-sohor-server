@@ -15,4 +15,5 @@ export type PostInput = z.output<typeof postSchema>;
 
 export interface PostQuery {
   search?: unknown;
+  feed?: unknown;
 }
