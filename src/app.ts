@@ -36,7 +36,7 @@ export function createApp(deps: Dependencies) {
   const wishlist = wishlistRepository(deps.wishlist);
   const userStore = usersRepository(deps.users);
   const authors = authorsService(userStore);
-  const posts = postsService(postsRepository(deps.posts), comments, wishlist, authors);
+  const posts = postsService(postsRepository(deps.posts), comments, wishlist, authors, deps.cloudinary);
   const users = usersService(userStore, deps, deps.cloudinary);
 
   const app = express();

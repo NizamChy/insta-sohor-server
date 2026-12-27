@@ -1,6 +1,13 @@
 import type { Filter } from "mongodb";
 import type { PostDoc } from "../../db/types";
 import type { AuthUser } from "../../lib/auth";
+import {
+  destroyImage,
+  postPhotoFolder,
+  postPhotoUpload,
+  publicId,
+  type CloudinaryConfig,
+} from "../../lib/cloudinary";
 import { HttpError, toId, wholeNumber } from "../../lib/http";
 import { owns, publicDoc } from "../../lib/publicDoc";
 import type { CommentsRepository } from "../comments/comments.repository";
@@ -8,21 +15,24 @@ import type { Authors } from "../users/authors";
 import type { WishlistRepository } from "../wishlist/wishlist.repository";
 import type { PostsRepository } from "./posts.repository";
 import type { PostInput, PostQuery } from "./posts.schema";
+import { postText } from "./posts.text";
 
 type Owner = AuthUser & { email: string };
 
 // Only plain strings reach the query, and search text is escaped before it becomes a pattern.
-const postFilter = ({ category, search }: PostQuery): Filter<PostDoc> => {
-  const filter: Filter<PostDoc> = {};
-  if (typeof category === "string" && category && category !== "All") filter.category = category;
-  if (typeof search === "string" && search.trim()) {
-    const literal = search
-      .trim()
-      .slice(0, 200)
-      .replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    filter.title = { $regex: literal, $options: "i" };
-  }
-  return filter;
+const postFilter = ({ search }: PostQuery): Filter<PostDoc> => {
+  if (typeof search !== "string" || !search.trim()) return {};
+  const literal = search
+    .trim()
+    .slice(0, 200)
+    .replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return { text: { $regex: literal, $options: "i" } };
+};
+
+// Blog-era fields stay in the database but are no longer sent.
+export const shaped = <T extends PostDoc>(post: T) => {
+  const { title, category, descriptionSummary, descriptionDetail, ...rest } = post;
+  return { ...rest, text: postText(post) };
 };
 
 export function postsService(
@@ -30,9 +40,10 @@ export function postsService(
   comments: CommentsRepository,
   wishlist: WishlistRepository,
   authors: Authors,
+  cloudinary?: CloudinaryConfig,
 ) {
   const show = async (found: PostDoc[], user?: AuthUser) =>
-    (await authors(found, "userPhotoURL")).map((post) => publicDoc(post, user));
+    (await authors(found, "userPhotoURL")).map((post) => publicDoc(shaped(post), user));
   const paged = async (filter: Filter<PostDoc>, page: number, limit: number, user?: AuthUser) => {
     const { found, total } = await posts.page(filter, page, limit);
     return { posts: await show(found, user), total };
@@ -48,6 +59,24 @@ export function postsService(
     const post = await find(id);
     if (!owns(post, user)) throw new HttpError(403, "This is not your post");
     return post;
+  };
+
+  const storage = () => {
+    if (!cloudinary) throw new HttpError(501, "Photo upload is not set up");
+    return cloudinary;
+  };
+
+  const isOwnPhoto = (url: string, uid: string) =>
+    Boolean(publicId(storage(), url)?.startsWith(postPhotoFolder(uid)));
+
+  const checkPhoto = (url: string, user: Owner) => {
+    if (url && !isOwnPhoto(url, user.uid)) throw new HttpError(400, "Upload the photo first");
+  };
+
+  // Frees storage once no post shows the photo. A failure never undoes the user's change.
+  const discard = async (url: string, uid: string) => {
+    if (!cloudinary || !url || !isOwnPhoto(url, uid) || (await posts.countWithImage(url))) return;
+    await destroyImage(cloudinary, publicId(cloudinary, url)!).catch((error) => console.error(error));
   };
 
   return {
@@ -66,9 +95,10 @@ export function postsService(
       return paged({ authorUid }, page, wholeNumber(query.limit, 9, 50), user);
     },
     create(input: PostInput, user: Owner) {
+      checkPhoto(input.image, user);
       return posts.insert({
         ...input,
-        name: user.name || user.email,
+        name: user.name || user.email.split("@")[0],
         userPhotoURL: user.picture || "",
         userEmail: user.email,
         authorUid: user.uid,
@@ -77,14 +107,25 @@ export function postsService(
     },
     async update(id: unknown, input: () => PostInput, user: Owner) {
       const post = await own(id, user);
-      return posts.update(post._id, { ...input(), updatedAt: new Date() });
+      const changes = input();
+      const before = post.image;
+      // The photo a post already has stays allowed, wherever it is hosted.
+      if (changes.image !== before) checkPhoto(changes.image, user);
+      const result = await posts.update(post._id, { ...changes, updatedAt: new Date() });
+      await wishlist.updateForPost(String(post._id), changes);
+      if (changes.image !== before) await discard(before, user.uid);
+      return result;
     },
     async remove(id: unknown, user: Owner) {
       const post = await own(id, user);
       const result = await posts.remove(post._id);
       await comments.removeForPost(String(post._id));
       await wishlist.removeForPost(String(post._id));
+      await discard(post.image, user.uid);
       return result;
+    },
+    photoSignature(user: Owner) {
+      return postPhotoUpload(storage(), user.uid);
     },
   };
 }

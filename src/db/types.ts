@@ -2,11 +2,13 @@ import type { ObjectId } from "mongodb";
 
 export interface PostDoc {
   _id?: ObjectId;
-  title: string;
+  text?: string;
   image: string;
-  category: string;
-  descriptionSummary: string;
-  descriptionDetail: string;
+  // Only on posts written while the site was a blog.
+  title?: string;
+  category?: string;
+  descriptionSummary?: string;
+  descriptionDetail?: string;
   name: string;
   userPhotoURL: string;
   userEmail: string;

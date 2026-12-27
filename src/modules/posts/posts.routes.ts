@@ -23,6 +23,14 @@ export function postsRoutes(service: PostsService, { auth, optionalAuth, verifie
     res.send(await service.get(req.params.id, req.user));
   });
 
+  router.post(
+    "/photo/signature",
+    [auth, verified, limit("photo", 30, 60 * MINUTE)],
+    async (req: Request, res: Response) => {
+      res.send(service.photoSignature(currentUser(req)));
+    },
+  );
+
   router.post("/", write, async (req: Request, res: Response) => {
     res.send(await service.create(parse(postSchema, req.body), currentUser(req)));
   });

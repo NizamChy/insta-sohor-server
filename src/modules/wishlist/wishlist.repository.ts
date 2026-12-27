@@ -12,6 +12,8 @@ export function wishlistRepository(wishlist: Collections["wishlist"]) {
         { upsert: true },
       ),
     remove: (_id: ObjectId, ownerEmail: string) => wishlist.deleteOne({ _id, ownerEmail }),
+    updateForPost: (postId: string, fields: Partial<PostDoc>) =>
+      wishlist.updateMany({ postId }, { $set: fields }),
     removeForPost: (postId: string) => wishlist.deleteMany({ postId }),
   };
 }

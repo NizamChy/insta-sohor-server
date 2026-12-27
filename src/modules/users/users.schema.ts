@@ -27,6 +27,9 @@ export const profileSchema = z.object({
   photo: z.string().max(500).optional(),
 });
 
+// What may be set while signing up, before the email is verified.
+export const basicsSchema = profileSchema.pick({ name: true, photo: true });
+
 // An absent field must stay absent: requiredText would otherwise reject it.
 export const present = (body: unknown) =>
   Object.fromEntries(Object.entries(Object(body)).filter(([, value]) => value !== undefined));

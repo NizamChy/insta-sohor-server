@@ -1,6 +1,7 @@
 import type { AuthUser } from "../../lib/auth";
 import { HttpError, toId } from "../../lib/http";
 import { owns, publicDoc } from "../../lib/publicDoc";
+import { excerpt, postText } from "../posts/posts.text";
 import type { PostsService } from "../posts/posts.service";
 import type { Authors } from "../users/authors";
 import type { CommentsRepository } from "./comments.repository";
@@ -16,7 +17,7 @@ export function commentsService(comments: CommentsRepository, posts: PostsServic
     async create(postId: unknown, text: string, user: Owner) {
       const post = await posts.find(postId);
       if (owns(post, user)) {
-        throw new HttpError(403, "Author can't comment on their own blog");
+        throw new HttpError(403, "You can't comment on your own post yet");
       }
       const doc = {
         name: user.name || user.email,
@@ -25,7 +26,7 @@ export function commentsService(comments: CommentsRepository, posts: PostsServic
         photo: user.picture || "",
         comment: text,
         postId: String(post._id),
-        postTitle: post.title,
+        postTitle: excerpt(postText(post)),
         postImage: post.image,
         timestamp: new Date(),
       };

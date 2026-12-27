@@ -1,7 +1,7 @@
 import type { Collections } from "../../db/collections";
 import type { UserDoc } from "../../db/types";
 import type { AuthUser } from "../../lib/auth";
-import { avatarUpload, isOwnAvatar, type CloudinaryConfig } from "../../lib/cloudinary";
+import { avatarId, avatarUpload, publicId, type CloudinaryConfig } from "../../lib/cloudinary";
 import { HttpError } from "../../lib/http";
 import type { ProfileInput } from "./users.schema";
 import type { UsersRepository } from "./users.repository";
@@ -74,7 +74,7 @@ export function usersService(users: UsersRepository, docs: Documents, cloudinary
     },
     async update(input: ProfileInput, user: Owner) {
       await ensure(user);
-      if (input.photo !== undefined && !isOwnAvatar(storage(), user.uid, input.photo)) {
+      if (input.photo !== undefined && publicId(storage(), input.photo) !== avatarId(user.uid)) {
         throw new HttpError(400, "Upload the photo first");
       }
       if (input.username) {
