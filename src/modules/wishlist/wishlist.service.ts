@@ -1,0 +1,28 @@
+import type { AuthUser } from "../../lib/auth";
+import { HttpError, toId } from "../../lib/http";
+import { publicDoc } from "../../lib/publicDoc";
+import type { PostsService } from "../posts/posts.service";
+import type { WishlistRepository } from "./wishlist.repository";
+
+type Owner = AuthUser & { email: string };
+
+export function wishlistService(wishlist: WishlistRepository, posts: PostsService) {
+  return {
+    // A saved copy also carries the author's email, so both are removed.
+    async list(user: Owner) {
+      return (await wishlist.listFor(user.email)).map((item) => publicDoc(item, user));
+    },
+    async add(postId: unknown, user: Owner) {
+      const { _id, ...post } = await posts.find(postId);
+      const result = await wishlist.save(user.email, String(_id), post);
+      return result.upsertedId ? { insertedId: result.upsertedId } : { alreadyAdded: true };
+    },
+    async remove(id: unknown, user: Owner) {
+      const result = await wishlist.remove(toId(id), user.email);
+      if (!result.deletedCount) throw new HttpError(404, "Not in your wishlist");
+      return result;
+    },
+  };
+}
+
+export type WishlistService = ReturnType<typeof wishlistService>;

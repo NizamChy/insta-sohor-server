@@ -1,7 +1,7 @@
 const { test, beforeEach, afterEach } = require("node:test");
 const assert = require("node:assert/strict");
 const { ObjectId } = require("mongodb");
-const { createApp } = require("../app");
+const { createApp } = require("../src/app");
 const { fakeCollection } = require("./fakeCollection");
 
 const users = {
