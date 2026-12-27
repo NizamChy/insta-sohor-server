@@ -16,9 +16,6 @@ export function commentsService(comments: CommentsRepository, posts: PostsServic
     },
     async create(postId: unknown, text: string, user: Owner) {
       const post = await posts.find(postId);
-      if (owns(post, user)) {
-        throw new HttpError(403, "You can't comment on your own post yet");
-      }
       const doc = {
         name: user.name || user.email,
         commenterEmail: user.email,
@@ -38,7 +35,10 @@ export function commentsService(comments: CommentsRepository, posts: PostsServic
       const _id = toId(id);
       const comment = await comments.findById(_id);
       if (!comment) throw new HttpError(404, "Comment not found");
-      if (!owns(comment, user)) throw new HttpError(403, "This is not your comment");
+      // A post's author may remove any comment on it.
+      if (!owns(comment, user) && !owns(await posts.find(comment.postId), user)) {
+        throw new HttpError(403, "This is not your comment");
+      }
       return comments.remove(_id);
     },
   };

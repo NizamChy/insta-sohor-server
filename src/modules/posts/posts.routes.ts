@@ -9,6 +9,8 @@ export function postsRoutes(service: PostsService, { auth, optionalAuth, verifie
   const router = Router();
   const write = [auth, verified, limit("post", 20, 60 * MINUTE)];
 
+  const like = [auth, verified, limit("like", 120, 10 * MINUTE)];
+
   router.get("/", optionalAuth, async (req, res) => {
     if (req.query.page === undefined) {
       res.send(await service.listAll(req.user));
@@ -42,6 +44,14 @@ export function postsRoutes(service: PostsService, { auth, optionalAuth, verifie
 
   router.delete("/:id", write, async (req: Request, res: Response) => {
     res.send(await service.remove(req.params.id, currentUser(req)));
+  });
+
+  router.put("/:id/like", like, async (req: Request, res: Response) => {
+    res.send(await service.setLike(req.params.id, true, currentUser(req)));
+  });
+
+  router.delete("/:id/like", like, async (req: Request, res: Response) => {
+    res.send(await service.setLike(req.params.id, false, currentUser(req)));
   });
 
   return router;
