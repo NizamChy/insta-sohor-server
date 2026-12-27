@@ -18,6 +18,7 @@ export function postsRepository(posts: Collections["posts"]) {
       ]);
       return { found, total };
     },
+    countWithImage: (image: string) => posts.countDocuments({ image }),
     insert: (post: PostDoc) => posts.insertOne(post),
     update: (_id: ObjectId, fields: Partial<PostDoc>) => posts.updateOne({ _id }, { $set: fields }),
     remove: (_id: ObjectId) => posts.deleteOne({ _id }),

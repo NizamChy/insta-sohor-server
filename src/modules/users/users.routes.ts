@@ -3,7 +3,7 @@ import { parse } from "../../lib/http";
 import { currentUser, type Guards } from "../../middleware/auth";
 import { MINUTE, type Limit } from "../../middleware/rateLimit";
 import type { PostsService } from "../posts/posts.service";
-import { present, profileSchema } from "./users.schema";
+import { basicsSchema, present, profileSchema } from "./users.schema";
 import type { UsersService } from "./users.service";
 
 export function meRoutes(service: UsersService, { auth, verified }: Guards, limit: Limit) {
@@ -18,7 +18,14 @@ export function meRoutes(service: UsersService, { auth, verified }: Guards, limi
     res.send(await service.update(parse(profileSchema, present(req.body)), currentUser(req)));
   });
 
-  router.post("/avatar/signature", write, async (req: Request, res: Response) => {
+  // Open to unverified accounts, so a name and photo can be chosen while signing up.
+  const signup = [auth, limit("signup", 10, 10 * MINUTE)];
+
+  router.put("/basics", signup, async (req: Request, res: Response) => {
+    res.send(await service.update(parse(basicsSchema, present(req.body)), currentUser(req)));
+  });
+
+  router.post("/avatar/signature", signup, async (req: Request, res: Response) => {
     res.send(service.avatarSignature(currentUser(req)));
   });
 

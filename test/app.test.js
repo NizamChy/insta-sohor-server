@@ -10,21 +10,22 @@ const users = {
   carol: { uid: "uid-carol", email: "carol@example.test", name: "Carol", picture: "c.png", emailVerified: false },
 };
 
-const draft = {
-  title: "Title",
-  image: "https://example.test/i.png",
-  category: "Nature",
-  descriptionSummary: "Short",
-  descriptionDetail: "Long",
-};
+const draft = { text: "Title" };
+const photo = (uid, name = "p1") =>
+  `https://res.cloudinary.com/demo/image/upload/v1/insta-sohor/posts/${uid}/${name}.jpg`;
+let destroyed;
 
 let server, base, db;
 
 beforeEach(async () => {
+  destroyed = [];
   db = { posts: fakeCollection(), comments: fakeCollection(), wishlist: fakeCollection(), limits: fakeCollection(), users: fakeCollection() };
   const app = createApp({
     ...db,
-    cloudinary: { cloudName: "demo", apiKey: "key", apiSecret: "shh" },
+    cloudinary: {
+      cloudName: "demo", apiKey: "key", apiSecret: "shh",
+      fetch: async (url, { body }) => (destroyed.push(body.get("public_id")), { ok: true }),
+    },
     ping: async () => {},
     verifyToken: async (token) => {
       if (!users[token]) throw new Error("bad token");
@@ -81,7 +82,7 @@ test("post author and time come from the server, not the request body", async ()
 });
 
 test("a post with a missing field is rejected", async () => {
-  const res = await call("POST", "/allposts", { as: "alice", body: { ...draft, title: "  " } });
+  const res = await call("POST", "/allposts", { as: "alice", body: { text: "  " } });
   assert.equal(res.status, 400);
   assert.equal(db.posts.docs.length, 0);
 });
@@ -90,13 +91,13 @@ test("only the owner can edit a post, and the edit keeps author and time", async
   const id = await createPost();
   const before = { ...db.posts.docs[0] };
 
-  const stolen = await call("PUT", `/allposts/${id}`, { as: "bob", body: { ...draft, title: "Mine" } });
+  const stolen = await call("PUT", `/allposts/${id}`, { as: "bob", body: { ...draft, text: "Mine" } });
   assert.equal(stolen.status, 403);
-  assert.equal(db.posts.docs[0].title, "Title");
+  assert.equal(db.posts.docs[0].text, "Title");
 
-  const edited = await call("PUT", `/allposts/${id}`, { as: "alice", body: { ...draft, title: "New" } });
+  const edited = await call("PUT", `/allposts/${id}`, { as: "alice", body: { ...draft, text: "New" } });
   assert.equal(edited.status, 200);
-  assert.equal(db.posts.docs[0].title, "New");
+  assert.equal(db.posts.docs[0].text, "New");
   assert.equal(db.posts.docs[0].userEmail, before.userEmail);
   assert.deepEqual(db.posts.docs[0].timestamp, before.timestamp);
 });
@@ -151,7 +152,7 @@ test("each user has a private wishlist without duplicates", async () => {
   assert.equal((await call("GET", "/wishlist", { as: "alice" })).body.length, 0);
   const [item] = (await call("GET", "/wishlist", { as: "bob" })).body;
   assert.equal(item.postId, id);
-  assert.equal(item.title, "Title");
+  assert.equal(item.text, "Title");
 
   assert.equal((await call("DELETE", `/wishlist/${item._id}`, { as: "alice" })).status, 404);
   assert.equal((await call("DELETE", `/wishlist/${item._id}`, { as: "bob" })).body.deletedCount, 1);
@@ -209,26 +210,24 @@ test("too many writes from one account answer 429 without touching others", asyn
 
 test("a page of posts comes newest first with the total, filtered on the server", async () => {
   // Old posts keep their time as an ISO string, new ones as a date.
-  const post = (title, category, timestamp) =>
-    db.posts.insertOne({ title, category, timestamp, userEmail: "alice@example.test" });
-  await post("Old river", "Nature", "2023-01-01T00:00:00.000Z");
-  await post("Older hill", "Nature", "2022-01-01T00:00:00.000Z");
-  await post("New RIVER (2)", "Birds", new Date("2025-01-01"));
-  const titles = async (query) => {
+  const post = (text, timestamp) =>
+    db.posts.insertOne({ text, timestamp, userEmail: "alice@example.test" });
+  await post("Old river", "2023-01-01T00:00:00.000Z");
+  await post("Older hill", "2022-01-01T00:00:00.000Z");
+  await post("New RIVER (2)", new Date("2025-01-01"));
+  const texts = async (query) => {
     const { body } = await call("GET", `/allposts?${query}`, { as: "alice" });
     assert.doesNotMatch(JSON.stringify(body), /@example/);
-    return [body.total, body.posts.map((p) => p.title)];
+    return [body.total, body.posts.map((p) => p.text)];
   };
 
-  assert.deepEqual(await titles("page=1&limit=2"), [3, ["New RIVER (2)", "Old river"]]);
-  assert.deepEqual(await titles("page=2&limit=2"), [3, ["Older hill"]]);
-  assert.deepEqual(await titles("page=1&search=river"), [2, ["New RIVER (2)", "Old river"]]);
-  assert.deepEqual(await titles("page=1&category=Nature&search=hill"), [1, ["Older hill"]]);
-  assert.deepEqual(await titles("page=1&category=All"), [3, ["New RIVER (2)", "Old river", "Older hill"]]);
+  assert.deepEqual(await texts("page=1&limit=2"), [3, ["New RIVER (2)", "Old river"]]);
+  assert.deepEqual(await texts("page=2&limit=2"), [3, ["Older hill"]]);
+  assert.deepEqual(await texts("page=1&search=river"), [2, ["New RIVER (2)", "Old river"]]);
   // Search text is plain text, never a pattern.
-  assert.deepEqual(await titles("page=1&search=(2)"), [1, ["New RIVER (2)"]]);
-  assert.deepEqual(await titles("page=1&search=.*"), [0, []]);
-  assert.deepEqual(await titles("page=-4&limit=abc&category[$ne]=x"), [3, ["New RIVER (2)", "Old river", "Older hill"]]);
+  assert.deepEqual(await texts("page=1&search=(2)"), [1, ["New RIVER (2)"]]);
+  assert.deepEqual(await texts("page=1&search=.*"), [0, []]);
+  assert.deepEqual(await texts("page=-4&limit=abc&search[$ne]=x"), [3, ["New RIVER (2)", "Old river", "Older hill"]]);
   // Without a page the whole list still comes back, as before.
   assert.equal((await call("GET", "/allposts")).body.length, 3);
 });
@@ -325,4 +324,47 @@ test("avatar upload is signed for the caller only and only that photo is accepte
   assert.equal((await patch(url("uid-bob"))).status, 400);
   assert.equal((await patch("https://evil.example/x.jpg")).status, 400);
   assert.equal((await patch(url("uid-alice"))).body.photo, url("uid-alice"));
+});
+
+test("a post needs text or the caller's own uploaded photo", async () => {
+  const send = (body) => call("POST", "/allposts", { as: "alice", body });
+  assert.equal((await send({})).status, 400);
+  assert.equal((await send({ text: "x".repeat(5001) })).status, 400);
+  assert.equal((await send({ image: "https://evil.example/x.jpg" })).status, 400);
+  assert.equal((await send({ image: photo("uid-bob") })).status, 400);
+  assert.equal((await send({ image: photo("uid-alice") })).status, 200);
+});
+
+test("a photo is deleted once no post uses it, and saved copies follow an edit", async () => {
+  const image = photo("uid-alice");
+  const create = async () => (await call("POST", "/allposts", { as: "alice", body: { image } })).body.insertedId;
+  const [first, second] = [await create(), await create()];
+  await call("POST", "/wishlist", { as: "bob", body: { postId: first } });
+
+  await call("DELETE", `/allposts/${second}`, { as: "alice" });
+  assert.deepEqual(destroyed, []);
+  const edit = await call("PUT", `/allposts/${first}`, { as: "alice", body: { text: "No photo now" } });
+  assert.equal(edit.status, 200);
+  assert.deepEqual(destroyed, ["insta-sohor/posts/uid-alice/p1"]);
+  assert.deepEqual([db.wishlist.docs[0].text, db.wishlist.docs[0].image], ["No photo now", ""]);
+});
+
+test("a blog-era post reads as one text and keeps its old picture when edited", async () => {
+  await db.posts.insertOne({
+    title: "Lake", category: "Nature", descriptionSummary: "Blue", descriptionDetail: "A long story",
+    image: "https://i.ibb.co/old.jpg", userEmail: "alice@example.test", timestamp: new Date(),
+  });
+  const id = String(db.posts.docs[0]._id);
+  const shown = (await call("GET", `/allposts/${id}`)).body;
+  assert.equal(shown.text, "Lake\n\nBlue\n\nA long story");
+  assert.deepEqual([shown.title, shown.category, shown.descriptionDetail], [undefined, undefined, undefined]);
+  const edit = await call("PUT", `/allposts/${id}`, { as: "alice", body: { text: "New", image: "https://i.ibb.co/old.jpg" } });
+  assert.equal(edit.status, 200);
+});
+
+test("a new account can set its name and photo before verifying, but nothing else", async () => {
+  const url = "https://res.cloudinary.com/demo/image/upload/v1/insta-sohor/avatars/uid-carol.jpg";
+  assert.equal((await call("POST", "/me/avatar/signature", { as: "carol" })).status, 200);
+  const res = await call("PUT", "/me/basics", { as: "carol", body: { name: "Carol B", photo: url, username: "carolb" } });
+  assert.deepEqual([res.body.name, res.body.photo, res.body.username], ["Carol B", url, null]);
 });

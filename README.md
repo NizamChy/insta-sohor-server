@@ -23,24 +23,26 @@ Node.js 22, TypeScript, Express 5, Zod, MongoDB Atlas, `jose` for Firebase ID to
 | Method | Path | Auth | Description |
 | --- | --- | --- | --- |
 | GET | `/health` | — | Checks the database connection |
-| GET | `/allposts` | optional | All posts; with `page`, `limit`, `category`, `search` returns `{ posts, total }`, newest first |
+| GET | `/allposts` | optional | All posts; with `page`, `limit`, `search` returns `{ posts, total }`, newest first |
 | GET | `/allposts/:id` | optional | One post |
-| POST | `/allposts` | verified | Create a post |
+| POST | `/allposts` | verified | Create a post (`text`, `image` or both) |
+| POST | `/allposts/photo/signature` | verified | Signed Cloudinary upload for a post photo |
 | PUT | `/allposts/:id` | owner | Update a post |
-| DELETE | `/allposts/:id` | owner | Delete a post with its comments and saved copies |
+| DELETE | `/allposts/:id` | owner | Delete a post with its comments, saved copies and photo |
 | GET | `/comment?postId=` | optional | Comments of a post |
 | POST | `/comment` | verified | Comment on someone else's post (`postId`, `comment`) |
 | DELETE | `/comment/:id` | owner | Delete your comment |
 | GET | `/me` | user | Your profile, created on first call |
 | PATCH | `/me` | verified | Change `username`, `name`, `bio` or `photo` |
 | POST | `/me/avatar/signature` | verified | Signed Cloudinary upload for your avatar |
+| PUT | `/me/basics` | user | Set `name` and `photo` while signing up |
 | GET | `/users/:username` | optional | Public profile |
 | GET | `/users/:username/posts` | optional | That person's posts, paged |
 | GET | `/wishlist` | user | Your saved posts |
 | POST | `/wishlist` | user | Save a post (`postId`) |
 | DELETE | `/wishlist/:id` | owner | Remove a saved post |
 
-A post needs `title` (200), `image` (2000), `category` (100), `descriptionSummary` (1000) and `descriptionDetail` (20000 characters at most). A comment may hold 2000 characters.
+A post needs `text` (5000 characters at most) or a photo uploaded by its author. A comment may hold 2000 characters.
 
 Errors come back as `{ "message": "..." }` with a matching status: 400, 401, 403, 404, 409, 429, 501 or 503.
 
@@ -64,6 +66,10 @@ Create a `.env` file (it is git-ignored):
 | `FIREBASE_PROJECT_ID` | Optional. Firebase project whose tokens are accepted; defaults to `insta-sohor` |
 | `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET` | Optional. Without all three, photo upload is off |
 | `PORT` | Optional. Defaults to `5000` |
+
+## Data migration
+
+Posts written while the site was a blog are converted with `npx tsx scripts/migrate-posts.ts <database>` (add `--write` to apply). Old fields are kept.
 
 ## Checks
 
