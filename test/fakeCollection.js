@@ -82,7 +82,13 @@ function fakeCollection() {
     createIndex: async () => "index",
     updateMany: async (query, update) => {
       const found = docs.filter((d) => matches(d, query));
-      found.forEach((d) => Object.assign(d, update.$set));
+      found.forEach((d) => {
+        Object.assign(d, update.$set);
+        for (const [key, value] of Object.entries(update.$addToSet ?? {}))
+          d[key] = [...new Set([...(d[key] ?? []), value])];
+        for (const [key, value] of Object.entries(update.$pull ?? {}))
+          d[key] = (d[key] ?? []).filter((item) => item !== value);
+      });
       return { matchedCount: found.length, modifiedCount: found.length };
     },
     deleteOne: async (query) => remove(query, 1),

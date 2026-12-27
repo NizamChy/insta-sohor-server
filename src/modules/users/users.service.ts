@@ -1,3 +1,4 @@
+import type { WithId } from "mongodb";
 import type { Collections } from "../../db/collections";
 import type { UserDoc } from "../../db/types";
 import type { AuthUser } from "../../lib/auth";
@@ -28,11 +29,24 @@ export function usersService(users: UsersRepository, docs: Documents, cloudinary
     await docs.wishlist.updateMany({ userEmail: email }, { $set: { authorUid: uid } });
   };
 
+  // A profile made for this email before the account signed in now becomes the account's own.
+  const absorb = async (user: Owner, own: WithId<UserDoc>) => {
+    const old = await users.findUnclaimed(user.email);
+    if (!old || old.uid === own.uid) return own;
+    await users.moveFollowers(old.uid, user.uid);
+    await users.remove(old.uid);
+    if (old.username && !own.username) await users.update(user.uid, { username: old.username });
+    return (await users.findByUid(user.uid))!;
+  };
+
   const ensure = async (user: Owner) => {
     let found = await users.findByUid(user.uid);
     // The same proven address under a new Firebase account keeps its profile.
-    if (!found && user.emailVerified && (await users.findByEmail(user.email))) {
+    const earlier = !found && user.emailVerified ? await users.findByEmail(user.email) : null;
+    if (earlier) {
+      const before = earlier.uid;
       await users.moveToUid(user.email, user.uid);
+      await users.moveFollowers(before, user.uid);
       await claim(user);
       found = await users.findByUid(user.uid);
     }
@@ -48,6 +62,7 @@ export function usersService(users: UsersRepository, docs: Documents, cloudinary
       found = (await users.findByUid(user.uid))!;
     }
     if (user.emailVerified && !found.claimedAt) {
+      found = await absorb(user, found);
       await claim(user);
       const claimedAt = new Date();
       await users.update(user.uid, { claimedAt });

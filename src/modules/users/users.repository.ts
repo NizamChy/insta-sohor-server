@@ -1,5 +1,6 @@
 import type { Collections } from "../../db/collections";
 import type { UserDoc } from "../../db/types";
+import { UNCLAIMED } from "./users.unclaimed";
 
 export function usersRepository(users: Collections["users"]) {
   let indexes: Promise<unknown> | undefined;
@@ -32,6 +33,12 @@ export function usersRepository(users: Collections["users"]) {
     },
     follow: (uid: string, other: string) => users.updateOne({ uid }, { $addToSet: { following: other } }),
     unfollow: (uid: string, other: string) => users.updateOne({ uid }, { $pull: { following: other } }),
+    findUnclaimed: (email: string) => users.findOne({ email, uid: { $regex: `^${UNCLAIMED}` } }),
+    remove: (uid: string) => users.deleteOne({ uid }),
+    async moveFollowers(from: string, to: string) {
+      await users.updateMany({ following: from }, { $addToSet: { following: to } });
+      await users.updateMany({ following: from }, { $pull: { following: from } });
+    },
     countFollowers: (uid: string) => users.countDocuments({ following: uid }),
     moveToUid: (email: string, uid: string) => users.updateOne({ email }, { $set: { uid } }),
   };
