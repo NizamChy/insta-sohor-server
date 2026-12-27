@@ -10,6 +10,7 @@ test("without DB_NAME the old three databases are used", () => {
     comments: "commentDB.comment",
     wishlist: "wishlistDB.wishlist",
     limits: "blogPostsDB.ratelimits",
+    users: "blogPostsDB.users",
   });
 });
 
@@ -19,6 +20,7 @@ test("with DB_NAME everything lives in that one database", () => {
     comments: "instasohor.comments",
     wishlist: "instasohor.wishlist",
     limits: "instasohor.ratelimits",
+    users: "instasohor.users",
   });
 });
 

@@ -1,0 +1,100 @@
+import type { Collections } from "../../db/collections";
+import type { UserDoc } from "../../db/types";
+import type { AuthUser } from "../../lib/auth";
+import { avatarUpload, isOwnAvatar, type CloudinaryConfig } from "../../lib/cloudinary";
+import { HttpError } from "../../lib/http";
+import type { ProfileInput } from "./users.schema";
+import type { UsersRepository } from "./users.repository";
+
+type Owner = AuthUser & { email: string };
+type Documents = Pick<Collections, "posts" | "comments" | "wishlist">;
+
+const taken = () => new HttpError(409, "This username is taken");
+
+const profile = (user: UserDoc) => ({
+  username: user.username ?? null,
+  name: user.name,
+  photo: user.photo,
+  bio: user.bio,
+  createdAt: user.createdAt,
+});
+
+export function usersService(users: UsersRepository, docs: Documents, cloudinary?: CloudinaryConfig) {
+  // Documents written before profiles existed only know an email; a proven email takes them over.
+  const claim = async ({ uid, email }: Owner) => {
+    await docs.posts.updateMany({ userEmail: email }, { $set: { authorUid: uid } });
+    await docs.comments.updateMany({ commenterEmail: email }, { $set: { authorUid: uid } });
+    await docs.wishlist.updateMany({ ownerEmail: email }, { $set: { ownerUid: uid } });
+    await docs.wishlist.updateMany({ userEmail: email }, { $set: { authorUid: uid } });
+  };
+
+  const ensure = async (user: Owner) => {
+    let found = await users.findByUid(user.uid);
+    // The same proven address under a new Firebase account keeps its profile.
+    if (!found && user.emailVerified && (await users.findByEmail(user.email))) {
+      await users.moveToUid(user.email, user.uid);
+      await claim(user);
+      found = await users.findByUid(user.uid);
+    }
+    if (!found) {
+      await users.create({
+        uid: user.uid,
+        email: user.email,
+        name: (user.name || user.email.split("@")[0]).slice(0, 50),
+        photo: user.picture || "",
+        bio: "",
+        createdAt: new Date(),
+      });
+      found = (await users.findByUid(user.uid))!;
+    }
+    if (user.emailVerified && !found.claimedAt) {
+      await claim(user);
+      const claimedAt = new Date();
+      await users.update(user.uid, { claimedAt });
+      found = { ...found, claimedAt };
+    }
+    return found;
+  };
+
+  const byUsername = async (username: string) => {
+    const user = await users.findByUsername(username.toLowerCase());
+    if (!user) throw new HttpError(404, "User not found");
+    return user;
+  };
+
+  const storage = () => {
+    if (!cloudinary) throw new HttpError(501, "Photo upload is not set up");
+    return cloudinary;
+  };
+
+  return {
+    byUsername,
+    async me(user: Owner) {
+      return profile(await ensure(user));
+    },
+    async update(input: ProfileInput, user: Owner) {
+      await ensure(user);
+      if (input.photo !== undefined && !isOwnAvatar(storage(), user.uid, input.photo)) {
+        throw new HttpError(400, "Upload the photo first");
+      }
+      if (input.username) {
+        const holder = await users.findByUsername(input.username);
+        if (holder && holder.uid !== user.uid) throw taken();
+      }
+      await users.update(user.uid, { ...input, updatedAt: new Date() }).catch((error) => {
+        // Two people asking for one name at once: the unique index decides.
+        throw error.code === 11000 ? taken() : error;
+      });
+      return profile((await users.findByUid(user.uid))!);
+    },
+    async publicProfile(username: string, viewer?: AuthUser) {
+      const user = await byUsername(username);
+      return { ...profile(user), isMe: viewer?.uid === user.uid };
+    },
+    avatarSignature(user: Owner) {
+      return avatarUpload(storage(), user.uid);
+    },
+  };
+}
+
+export type UsersService = ReturnType<typeof usersService>;

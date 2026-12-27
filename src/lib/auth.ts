@@ -3,6 +3,7 @@ import { createRemoteJWKSet, jwtVerify } from "jose";
 import { firebaseProjectId } from "../config/env";
 
 export interface AuthUser {
+  uid: string;
   email?: string;
   emailVerified: boolean;
   name?: string;
@@ -21,7 +22,9 @@ export const verifyToken: VerifyToken = async (token) => {
     audience: firebaseProjectId,
     algorithms: ["RS256"],
   });
+  if (!payload.sub) throw new Error("Token has no subject");
   return {
+    uid: payload.sub,
     email: payload.email as string | undefined,
     emailVerified: payload.email_verified === true,
     name: payload.name as string | undefined,

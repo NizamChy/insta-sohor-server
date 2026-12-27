@@ -5,10 +5,10 @@ import type { PostDoc } from "../../db/types";
 export function wishlistRepository(wishlist: Collections["wishlist"]) {
   return {
     listFor: (ownerEmail: string) => wishlist.find({ ownerEmail }).toArray(),
-    save: (ownerEmail: string, postId: string, post: Omit<PostDoc, "_id">) =>
+    save: (ownerEmail: string, ownerUid: string, postId: string, post: Omit<PostDoc, "_id">) =>
       wishlist.updateOne(
         { ownerEmail, postId },
-        { $setOnInsert: { ...post, addedAt: new Date() } },
+        { $setOnInsert: { ...post, ownerUid, addedAt: new Date() } },
         { upsert: true },
       ),
     remove: (_id: ObjectId, ownerEmail: string) => wishlist.deleteOne({ _id, ownerEmail }),

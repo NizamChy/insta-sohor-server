@@ -6,6 +6,11 @@ import type { VerifyToken } from "./lib/auth";
 import { authMiddleware } from "./middleware/auth";
 import { errorHandler, notFound } from "./middleware/errors";
 import { rateLimiter } from "./middleware/rateLimit";
+import type { CloudinaryConfig } from "./lib/cloudinary";
+import { authorsService } from "./modules/users/authors";
+import { usersRepository } from "./modules/users/users.repository";
+import { meRoutes, usersRoutes } from "./modules/users/users.routes";
+import { usersService } from "./modules/users/users.service";
 import { commentsRepository } from "./modules/comments/comments.repository";
 import { commentsRoutes } from "./modules/comments/comments.routes";
 import { commentsService } from "./modules/comments/comments.service";
@@ -20,6 +25,7 @@ import { wishlistService } from "./modules/wishlist/wishlist.service";
 export interface Dependencies extends Collections {
   ping: () => Promise<unknown>;
   verifyToken: VerifyToken;
+  cloudinary?: CloudinaryConfig;
 }
 
 export function createApp(deps: Dependencies) {
@@ -28,7 +34,10 @@ export function createApp(deps: Dependencies) {
 
   const comments = commentsRepository(deps.comments);
   const wishlist = wishlistRepository(deps.wishlist);
-  const posts = postsService(postsRepository(deps.posts), comments, wishlist);
+  const userStore = usersRepository(deps.users);
+  const authors = authorsService(userStore);
+  const posts = postsService(postsRepository(deps.posts), comments, wishlist, authors);
+  const users = usersService(userStore, deps, deps.cloudinary);
 
   const app = express();
   app.use(cors({ origin: ALLOWED_ORIGINS }));
@@ -36,8 +45,11 @@ export function createApp(deps: Dependencies) {
 
   app.use(healthRoutes(deps.ping));
   app.use("/allposts", postsRoutes(posts, guards, limit));
-  app.use("/comment", commentsRoutes(commentsService(comments, posts), guards, limit));
-  app.use("/wishlist", wishlistRoutes(wishlistService(wishlist, posts), guards, limit));
+  app.use("/comment", commentsRoutes(commentsService(comments, posts, authors), guards, limit));
+  app.use("/wishlist", wishlistRoutes(wishlistService(wishlist, posts, authors), guards, limit));
+
+  app.use("/me", meRoutes(users, guards, limit));
+  app.use("/users", usersRoutes(users, posts, guards));
 
   app.use(notFound);
   app.use(errorHandler);

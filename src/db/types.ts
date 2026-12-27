@@ -10,6 +10,7 @@ export interface PostDoc {
   name: string;
   userPhotoURL: string;
   userEmail: string;
+  authorUid?: string;
   // Old posts keep their time as an ISO string, new ones as a date.
   timestamp: Date | string;
   updatedAt?: Date;
@@ -19,6 +20,7 @@ export interface CommentDoc {
   _id?: ObjectId;
   name: string;
   commenterEmail: string;
+  authorUid?: string;
   photo: string;
   comment: string;
   postId: string;
@@ -30,6 +32,7 @@ export interface CommentDoc {
 // A saved copy of a post.
 export interface WishlistDoc extends PostDoc {
   ownerEmail: string;
+  ownerUid?: string;
   postId: string;
   addedAt: Date;
 }
@@ -38,4 +41,18 @@ export interface LimitDoc {
   _id: string;
   count: number;
   expiresAt: Date;
+}
+
+export interface UserDoc {
+  _id?: ObjectId;
+  uid: string;
+  email: string;
+  username?: string;
+  name: string;
+  photo: string;
+  bio: string;
+  createdAt: Date;
+  updatedAt?: Date;
+  // Set once the documents written under this email have been given the uid.
+  claimedAt?: Date;
 }

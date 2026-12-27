@@ -1,9 +1,10 @@
 import type { Filter } from "mongodb";
 import type { PostDoc } from "../../db/types";
 import type { AuthUser } from "../../lib/auth";
-import { HttpError, toId } from "../../lib/http";
-import { publicDoc } from "../../lib/publicDoc";
+import { HttpError, toId, wholeNumber } from "../../lib/http";
+import { owns, publicDoc } from "../../lib/publicDoc";
 import type { CommentsRepository } from "../comments/comments.repository";
+import type { Authors } from "../users/authors";
 import type { WishlistRepository } from "../wishlist/wishlist.repository";
 import type { PostsRepository } from "./posts.repository";
 import type { PostInput, PostQuery } from "./posts.schema";
@@ -28,7 +29,15 @@ export function postsService(
   posts: PostsRepository,
   comments: CommentsRepository,
   wishlist: WishlistRepository,
+  authors: Authors,
 ) {
+  const show = async (found: PostDoc[], user?: AuthUser) =>
+    (await authors(found, "userPhotoURL")).map((post) => publicDoc(post, user));
+  const paged = async (filter: Filter<PostDoc>, page: number, limit: number, user?: AuthUser) => {
+    const { found, total } = await posts.page(filter, page, limit);
+    return { posts: await show(found, user), total };
+  };
+
   const find = async (id: unknown) => {
     const post = await posts.findById(toId(id));
     if (!post) throw new HttpError(404, "Post not found");
@@ -37,21 +46,24 @@ export function postsService(
 
   const own = async (id: unknown, user: Owner) => {
     const post = await find(id);
-    if (post.userEmail !== user.email) throw new HttpError(403, "This is not your post");
+    if (!owns(post, user)) throw new HttpError(403, "This is not your post");
     return post;
   };
 
   return {
     find,
     async listAll(user?: AuthUser) {
-      return (await posts.all()).map((post) => publicDoc(post, user));
+      return show(await posts.all(), user);
     },
     async listPage(query: PostQuery, page: number, limit: number, user?: AuthUser) {
-      const { found, total } = await posts.page(postFilter(query), page, limit);
-      return { posts: found.map((post) => publicDoc(post, user)), total };
+      return paged(postFilter(query), page, limit, user);
     },
     async get(id: unknown, user?: AuthUser) {
-      return publicDoc(await find(id), user);
+      return (await show([await find(id)], user))[0];
+    },
+    listByAuthor(authorUid: string, query: { page?: unknown; limit?: unknown }, user?: AuthUser) {
+      const page = wholeNumber(query.page, 1, 10000);
+      return paged({ authorUid }, page, wholeNumber(query.limit, 9, 50), user);
     },
     create(input: PostInput, user: Owner) {
       return posts.insert({
@@ -59,6 +71,7 @@ export function postsService(
         name: user.name || user.email,
         userPhotoURL: user.picture || "",
         userEmail: user.email,
+        authorUid: user.uid,
         timestamp: new Date(),
       });
     },

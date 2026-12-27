@@ -2,19 +2,21 @@ import type { AuthUser } from "../../lib/auth";
 import { HttpError, toId } from "../../lib/http";
 import { publicDoc } from "../../lib/publicDoc";
 import type { PostsService } from "../posts/posts.service";
+import type { Authors } from "../users/authors";
 import type { WishlistRepository } from "./wishlist.repository";
 
 type Owner = AuthUser & { email: string };
 
-export function wishlistService(wishlist: WishlistRepository, posts: PostsService) {
+export function wishlistService(wishlist: WishlistRepository, posts: PostsService, authors: Authors) {
   return {
     // A saved copy also carries the author's email, so both are removed.
     async list(user: Owner) {
-      return (await wishlist.listFor(user.email)).map((item) => publicDoc(item, user));
+      const saved = await authors(await wishlist.listFor(user.email), "userPhotoURL");
+      return saved.map((item) => publicDoc(item, user));
     },
     async add(postId: unknown, user: Owner) {
       const { _id, ...post } = await posts.find(postId);
-      const result = await wishlist.save(user.email, String(_id), post);
+      const result = await wishlist.save(user.email, user.uid, String(_id), post);
       return result.upsertedId ? { insertedId: result.upsertedId } : { alreadyAdded: true };
     },
     async remove(id: unknown, user: Owner) {

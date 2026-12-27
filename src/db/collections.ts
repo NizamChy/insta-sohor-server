@@ -1,11 +1,12 @@
 import type { Collection, Document, MongoClient } from "mongodb";
-import type { CommentDoc, LimitDoc, PostDoc, WishlistDoc } from "./types";
+import type { CommentDoc, LimitDoc, PostDoc, UserDoc, WishlistDoc } from "./types";
 
 export interface Collections {
   posts: Collection<PostDoc>;
   comments: Collection<CommentDoc>;
   wishlist: Collection<WishlistDoc>;
   limits: Collection<LimitDoc>;
+  users: Collection<UserDoc>;
 }
 
 type Env = Record<string, string | undefined>;
@@ -27,5 +28,6 @@ export function collections(client: MongoClient, env: Env): Collections {
     comments: name ? at(name, "comments") : at("commentDB", "comment"),
     wishlist: name ? at(name, "wishlist") : at("wishlistDB", "wishlist"),
     limits: name ? at(name, "ratelimits") : at("blogPostsDB", "ratelimits"),
+    users: name ? at(name, "users") : at("blogPostsDB", "users"),
   };
 }

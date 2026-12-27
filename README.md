@@ -1,6 +1,6 @@
 # Insta Sohor — API
 
-REST API for [Insta Sohor](https://insta-sohor.web.app): posts, comments and wishlists.
+REST API for [Insta Sohor](https://insta-sohor.web.app): profiles, posts, comments and wishlists.
 
 **Live:** https://insta-sohor-server.vercel.app · **Web client:** [insta-sohor-client](https://github.com/NizamChy/insta-sohor-client)
 
@@ -12,7 +12,8 @@ Node.js 22, TypeScript, Express 5, Zod, MongoDB Atlas, `jose` for Firebase ID to
 
 - Reading posts and comments is public. Every write needs a Firebase ID token in `Authorization: Bearer <token>`.
 - Writing posts and comments also needs a verified email.
-- Ownership is checked on the server; author and time are set from the token, never from the request body.
+- Ownership is checked on the server by Firebase uid; author and time are set from the token, never from the request body.
+- Avatars are uploaded straight to Cloudinary with a server signature; the API secret never reaches the browser.
 - Owners' email addresses are never returned. Responses carry an `isMine` flag instead.
 - Rate limits are stored in the database, so they hold across serverless instances.
 - CORS allows only the app's own origins and local development.
@@ -30,13 +31,18 @@ Node.js 22, TypeScript, Express 5, Zod, MongoDB Atlas, `jose` for Firebase ID to
 | GET | `/comment?postId=` | optional | Comments of a post |
 | POST | `/comment` | verified | Comment on someone else's post (`postId`, `comment`) |
 | DELETE | `/comment/:id` | owner | Delete your comment |
+| GET | `/me` | user | Your profile, created on first call |
+| PATCH | `/me` | verified | Change `username`, `name`, `bio` or `photo` |
+| POST | `/me/avatar/signature` | verified | Signed Cloudinary upload for your avatar |
+| GET | `/users/:username` | optional | Public profile |
+| GET | `/users/:username/posts` | optional | That person's posts, paged |
 | GET | `/wishlist` | user | Your saved posts |
 | POST | `/wishlist` | user | Save a post (`postId`) |
 | DELETE | `/wishlist/:id` | owner | Remove a saved post |
 
 A post needs `title` (200), `image` (2000), `category` (100), `descriptionSummary` (1000) and `descriptionDetail` (20000 characters at most). A comment may hold 2000 characters.
 
-Errors come back as `{ "message": "..." }` with a matching status: 400, 401, 403, 404, 429 or 503.
+Errors come back as `{ "message": "..." }` with a matching status: 400, 401, 403, 404, 409, 429, 501 or 503.
 
 ## Getting started
 
@@ -56,6 +62,7 @@ Create a `.env` file (it is git-ignored):
 | `MONGODB_URI` | MongoDB connection string |
 | `DB_NAME` | Database that holds the app's collections |
 | `FIREBASE_PROJECT_ID` | Optional. Firebase project whose tokens are accepted; defaults to `insta-sohor` |
+| `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET` | Optional. Without all three, photo upload is off |
 | `PORT` | Optional. Defaults to `5000` |
 
 ## Checks
