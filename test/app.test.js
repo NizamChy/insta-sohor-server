@@ -458,3 +458,39 @@ test("the following feed holds only posts of followed people", async () => {
   assert.equal(posts[0]._id, bobs);
   assert.equal((await call("GET", "/allposts?page=1", { as: "alice" })).body.total, 2);
 });
+
+const oldAuthor = async () => {
+  await db.users.insertOne({ uid: "unclaimed:abc", email: "alice@example.test", username: "alice_old", name: "Alice", photo: "", bio: "" });
+  await db.posts.insertOne({ text: "old", image: "", name: "Alice", userEmail: "alice@example.test", authorUid: "unclaimed:abc", timestamp: new Date() });
+  await makeProfile("bob", "bob_b");
+  await call("PUT", "/users/alice_old/follow", { as: "bob" });
+};
+const takenOver = async () => {
+  assert.equal(db.users.docs.filter((u) => u.email === "alice@example.test").length, 1);
+  assert.equal(db.posts.docs[0].authorUid, "uid-alice");
+  const page = (await call("GET", "/users/alice_old", { as: "bob" })).body;
+  assert.deepEqual([page.followerCount, page.isFollowing], [1, true]);
+};
+
+test("an old author can be followed, and signing in takes over the profile and followers", async () => {
+  await oldAuthor();
+  assert.equal((await call("GET", "/me", { as: "alice" })).body.username, "alice_old");
+  await takenOver();
+});
+
+test("an account made before verifying still takes over the old profile once verified", async () => {
+  await oldAuthor();
+  users.alice.emailVerified = false;
+  await call("GET", "/me", { as: "alice" });
+  users.alice.emailVerified = true;
+  assert.equal((await call("GET", "/me", { as: "alice" })).body.username, "alice_old");
+  await takenOver();
+});
+
+test("a username for an old author comes from the name and stays unique", () => {
+  const { usernameFor } = require("../src/modules/users/users.unclaimed");
+  assert.equal(usernameFor("Sanjana Rifa", new Set()), "sanjana_rifa");
+  assert.equal(usernameFor("Sanjana Rifa", new Set(["sanjana_rifa"])), "sanjana_rifa_2");
+  assert.equal(usernameFor("!!", new Set()), "user");
+  assert.equal(usernameFor("Admin", new Set()), "admin_2");
+});
