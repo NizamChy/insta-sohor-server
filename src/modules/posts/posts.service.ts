@@ -40,6 +40,7 @@ export function postsService(
   comments: CommentsRepository,
   wishlist: WishlistRepository,
   authors: Authors,
+  followedBy: (uid: string) => Promise<string[]>,
   cloudinary?: CloudinaryConfig,
 ) {
   const likeState = (likes: string[] = [], user?: AuthUser) => ({
@@ -95,7 +96,12 @@ export function postsService(
       return show(await posts.all(), user);
     },
     async listPage(query: PostQuery, page: number, limit: number, user?: AuthUser) {
-      return paged(postFilter(query), page, limit, user);
+      const filter = postFilter(query);
+      if (query.feed === "following") {
+        if (!user) throw new HttpError(401, "Log in to see who you follow");
+        filter.authorUid = { $in: await followedBy(user.uid) };
+      }
+      return paged(filter, page, limit, user);
     },
     async get(id: unknown, user?: AuthUser) {
       return (await show([await find(id)], user))[0];

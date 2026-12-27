@@ -7,6 +7,8 @@ const matches = (doc, query) =>
       ? value.$in.includes(doc[key])
       : value?.$regex !== undefined
       ? new RegExp(value.$regex, value.$options).test(doc[key])
+      : Array.isArray(doc[key])
+      ? doc[key].includes(value)
       : String(doc[key]) === String(value)
   );
 
