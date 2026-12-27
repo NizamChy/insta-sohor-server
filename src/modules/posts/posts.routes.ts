@@ -1,14 +1,9 @@
 import { Router, type Request, type Response } from "express";
-import { parse } from "../../lib/http";
+import { parse, wholeNumber } from "../../lib/http";
 import { currentUser, type Guards } from "../../middleware/auth";
 import { MINUTE, type Limit } from "../../middleware/rateLimit";
 import { postSchema } from "./posts.schema";
 import type { PostsService } from "./posts.service";
-
-const wholeNumber = (value: unknown, fallback: number, max: number) => {
-  const n = Number.parseInt(String(value), 10);
-  return n >= 1 ? Math.min(n, max) : fallback;
-};
 
 export function postsRoutes(service: PostsService, { auth, optionalAuth, verified }: Guards, limit: Limit) {
   const router = Router();

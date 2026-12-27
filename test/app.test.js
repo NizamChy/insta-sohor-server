@@ -5,9 +5,9 @@ const { createApp } = require("../src/app");
 const { fakeCollection } = require("./fakeCollection");
 
 const users = {
-  alice: { email: "alice@example.test", name: "Alice", picture: "a.png", emailVerified: true },
-  bob: { email: "bob@example.test", name: "Bob", picture: "b.png", emailVerified: true },
-  carol: { email: "carol@example.test", name: "Carol", picture: "c.png", emailVerified: false },
+  alice: { uid: "uid-alice", email: "alice@example.test", name: "Alice", picture: "a.png", emailVerified: true },
+  bob: { uid: "uid-bob", email: "bob@example.test", name: "Bob", picture: "b.png", emailVerified: true },
+  carol: { uid: "uid-carol", email: "carol@example.test", name: "Carol", picture: "c.png", emailVerified: false },
 };
 
 const draft = {
@@ -21,9 +21,10 @@ const draft = {
 let server, base, db;
 
 beforeEach(async () => {
-  db = { posts: fakeCollection(), comments: fakeCollection(), wishlist: fakeCollection(), limits: fakeCollection() };
+  db = { posts: fakeCollection(), comments: fakeCollection(), wishlist: fakeCollection(), limits: fakeCollection(), users: fakeCollection() };
   const app = createApp({
     ...db,
+    cloudinary: { cloudName: "demo", apiKey: "key", apiSecret: "shh" },
     ping: async () => {},
     verifyToken: async (token) => {
       if (!users[token]) throw new Error("bad token");
@@ -236,7 +237,7 @@ test("a database failure answers 503 on data routes and health", async () => {
   server.close();
   const down = async () => { throw new Error("db down"); };
   const broken = { find: () => ({ toArray: down }) };
-  const app = createApp({ posts: broken, comments: broken, wishlist: broken, limits: broken, ping: down, verifyToken: down });
+  const app = createApp({ posts: broken, comments: broken, wishlist: broken, limits: broken, users: broken, ping: down, verifyToken: down });
   await new Promise((resolve) => (server = app.listen(0, resolve)));
   base = `http://127.0.0.1:${server.address().port}`;
   assert.equal((await call("GET", "/allposts")).status, 503);
@@ -248,4 +249,80 @@ test("only the site's own origins are allowed by CORS", async () => {
   assert.equal(good.headers.get("access-control-allow-origin"), "https://insta-sohor.web.app");
   const bad = await call("GET", "/allposts", { origin: "https://evil.example" });
   assert.equal(bad.headers.get("access-control-allow-origin"), null);
+});
+
+test("first /me creates a profile and claims old documents of a verified email", async () => {
+  await db.posts.insertOne({ title: "Old", userEmail: "alice@example.test", name: "Old name" });
+  await db.comments.insertOne({ comment: "c", commenterEmail: "alice@example.test", name: "Old name" });
+  await db.wishlist.insertOne({ ownerEmail: "alice@example.test", userEmail: "bob@example.test" });
+
+  const me = await call("GET", "/me", { as: "alice" });
+  assert.equal(me.status, 200);
+  assert.deepEqual([me.body.name, me.body.username, me.body.photo], ["Alice", null, "a.png"]);
+  assert.doesNotMatch(JSON.stringify(me.body), /@example|uid-/);
+  await call("GET", "/me", { as: "alice" });
+  assert.equal(db.users.docs.length, 1);
+  assert.equal(db.posts.docs[0].authorUid, "uid-alice");
+  assert.equal(db.comments.docs[0].authorUid, "uid-alice");
+  assert.equal(db.wishlist.docs[0].ownerUid, "uid-alice");
+  assert.equal(db.wishlist.docs[0].authorUid, undefined);
+});
+
+test("an unverified account claims nothing and cannot change a profile", async () => {
+  await db.posts.insertOne({ userEmail: "carol@example.test" });
+  assert.equal((await call("GET", "/me", { as: "carol" })).status, 200);
+  assert.equal(db.posts.docs[0].authorUid, undefined);
+  assert.equal((await call("PATCH", "/me", { as: "carol", body: { username: "carol" } })).status, 403);
+});
+
+test("usernames are validated, lowercased and unique", async () => {
+  const patch = (as, body) => call("PATCH", "/me", { as, body });
+  for (const username of ["ab", "a b c", "x".repeat(21), "admin"]) {
+    assert.equal((await patch("alice", { username })).status, 400, username);
+  }
+  assert.equal((await patch("alice", { username: "Alice_1" })).body.username, "alice_1");
+  assert.equal((await patch("bob", { username: "ALICE_1" })).status, 409);
+  assert.equal((await patch("alice", { bio: "x".repeat(161) })).status, 400);
+});
+
+test("posts and comments show the current profile name and username", async () => {
+  const id = await createPost();
+  await call("POST", "/comment", { as: "bob", body: { postId: id, comment: "Hi" } });
+  await call("PATCH", "/me", { as: "alice", body: { username: "alice", name: "Alice New" } });
+  await call("PATCH", "/me", { as: "bob", body: { name: "Bobby" } });
+
+  const post = (await call("GET", `/allposts/${id}`)).body;
+  assert.deepEqual([post.name, post.authorUsername, post.authorUid], ["Alice New", "alice", undefined]);
+  assert.equal((await call("GET", "/comment")).body[0].name, "Bobby");
+
+  const profile = await call("GET", "/users/Alice", { as: "alice" });
+  assert.deepEqual([profile.body.username, profile.body.isMe], ["alice", true]);
+  assert.doesNotMatch(JSON.stringify(profile.body), /@example|uid-/);
+  const posts = await call("GET", "/users/alice/posts");
+  assert.deepEqual([posts.body.total, posts.body.posts[0].name], [1, "Alice New"]);
+  assert.equal((await call("GET", "/users/nobody")).status, 404);
+});
+
+test("ownership follows the uid once a document has one", async () => {
+  await db.posts.insertOne({ title: "t", userEmail: "bob@example.test", authorUid: "uid-alice" });
+  const id = String(db.posts.docs[0]._id);
+  assert.equal((await call("DELETE", `/allposts/${id}`, { as: "bob" })).status, 403);
+  assert.equal((await call("DELETE", `/allposts/${id}`, { as: "alice" })).status, 200);
+});
+
+test("avatar upload is signed for the caller only and only that photo is accepted", async () => {
+  const res = await call("POST", "/me/avatar/signature", { as: "alice" });
+  assert.equal(res.status, 200);
+  assert.equal(res.body.uploadUrl, "https://api.cloudinary.com/v1_1/demo/image/upload");
+  assert.equal(res.body.fields.public_id, "insta-sohor/avatars/uid-alice");
+  const { signature, api_key, ...signed } = res.body.fields;
+  const text = Object.keys(signed).sort().map((k) => `${k}=${signed[k]}`).join("&");
+  assert.equal(signature, require("node:crypto").createHash("sha1").update(text + "shh").digest("hex"));
+  assert.doesNotMatch(JSON.stringify(res.body), /shh/);
+
+  const url = (uid) => `https://res.cloudinary.com/demo/image/upload/v1/insta-sohor/avatars/${uid}.jpg`;
+  const patch = (photo) => call("PATCH", "/me", { as: "alice", body: { photo } });
+  assert.equal((await patch(url("uid-bob"))).status, 400);
+  assert.equal((await patch("https://evil.example/x.jpg")).status, 400);
+  assert.equal((await patch(url("uid-alice"))).body.photo, url("uid-alice"));
 });

@@ -22,3 +22,8 @@ export const parse = <T extends z.ZodType>(schema: T, data: unknown): z.output<T
   if (!result.success) throw new HttpError(400, result.error.issues[0].message);
   return result.data;
 };
+
+export const wholeNumber = (value: unknown, fallback: number, max: number) => {
+  const n = Number.parseInt(String(value), 10);
+  return n >= 1 ? Math.min(n, max) : fallback;
+};

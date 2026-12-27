@@ -3,7 +3,9 @@ const { ObjectId } = require("mongodb");
 
 const matches = (doc, query) =>
   Object.entries(query).every(([key, value]) =>
-    value?.$regex !== undefined
+    value?.$in !== undefined
+      ? value.$in.includes(doc[key])
+      : value?.$regex !== undefined
       ? new RegExp(value.$regex, value.$options).test(doc[key])
       : String(doc[key]) === String(value)
   );
@@ -72,6 +74,11 @@ function fakeCollection() {
       return doc ?? null;
     },
     createIndex: async () => "index",
+    updateMany: async (query, update) => {
+      const found = docs.filter((d) => matches(d, query));
+      found.forEach((d) => Object.assign(d, update.$set));
+      return { matchedCount: found.length, modifiedCount: found.length };
+    },
     deleteOne: async (query) => remove(query, 1),
     deleteMany: async (query) => remove(query, Infinity),
   };

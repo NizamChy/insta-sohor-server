@@ -1,0 +1,41 @@
+import { Router, type Request, type Response } from "express";
+import { parse } from "../../lib/http";
+import { currentUser, type Guards } from "../../middleware/auth";
+import { MINUTE, type Limit } from "../../middleware/rateLimit";
+import type { PostsService } from "../posts/posts.service";
+import { present, profileSchema } from "./users.schema";
+import type { UsersService } from "./users.service";
+
+export function meRoutes(service: UsersService, { auth, verified }: Guards, limit: Limit) {
+  const router = Router();
+  const write = [auth, verified, limit("profile", 20, 10 * MINUTE)];
+
+  router.get("/", auth, async (req, res) => {
+    res.send(await service.me(currentUser(req)));
+  });
+
+  router.patch("/", write, async (req: Request, res: Response) => {
+    res.send(await service.update(parse(profileSchema, present(req.body)), currentUser(req)));
+  });
+
+  router.post("/avatar/signature", write, async (req: Request, res: Response) => {
+    res.send(service.avatarSignature(currentUser(req)));
+  });
+
+  return router;
+}
+
+export function usersRoutes(service: UsersService, posts: PostsService, { optionalAuth }: Guards) {
+  const router = Router();
+
+  router.get("/:username", optionalAuth, async (req, res) => {
+    res.send(await service.publicProfile(String(req.params.username), req.user));
+  });
+
+  router.get("/:username/posts", optionalAuth, async (req, res) => {
+    const author = await service.byUsername(String(req.params.username));
+    res.send(await posts.listByAuthor(author.uid, req.query, req.user));
+  });
+
+  return router;
+}
