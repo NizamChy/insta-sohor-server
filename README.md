@@ -6,7 +6,7 @@ REST API for [Insta Sohor](https://insta-sohor.web.app): posts, comments and wis
 
 ## Tech stack
 
-Node.js 22, Express 4, MongoDB Atlas, `jose` for Firebase ID token verification, hosted on Vercel.
+Node.js 22, TypeScript, Express 5, Zod, MongoDB Atlas, `jose` for Firebase ID token verification, hosted on Vercel.
 
 ## Security model
 
@@ -44,7 +44,7 @@ Errors come back as `{ "message": "..." }` with a matching status: 400, 401, 403
 git clone https://github.com/NizamChy/insta-sohor-server.git
 cd insta-sohor-server
 npm install
-npm start          # http://localhost:5000
+npm run dev        # http://localhost:5000, restarts on changes
 ```
 
 ### Environment variables
@@ -58,23 +58,29 @@ Create a `.env` file (it is git-ignored):
 | `FIREBASE_PROJECT_ID` | Optional. Firebase project whose tokens are accepted; defaults to `insta-sohor` |
 | `PORT` | Optional. Defaults to `5000` |
 
-## Tests
+## Checks
 
 ```bash
-npm test
+npm test              # API tests with an in-memory database: no network or credentials needed
+npm run typecheck
+npm run lint
+npm run format:check
 ```
 
-The tests use an in-memory stand-in for the database, so they need no network or credentials.
+GitHub Actions runs all of them on every pull request and push to `main`.
 
 ## Project structure
 
 ```
-index.js      Starts the server and wires the dependencies
-app.js        Routes, validation, access rules and error handling
-auth.js       Firebase ID token verification
-db.js         Connection string and collections
-scripts/      One-time database migration (already run)
-test/         API and database tests
+src/
+├── index.ts        Starts the server and wires the dependencies
+├── app.ts          Builds the Express app
+├── config/         Environment and allowed origins
+├── db/             Connection, collections and document types
+├── lib/            Token verification, errors, validation helpers
+├── middleware/     Login guards, rate limit, error handling
+└── modules/        One folder per feature: routes → service → repository
+test/               API and database tests
 ```
 
 ## Deployment
