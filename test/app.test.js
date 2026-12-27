@@ -1,0 +1,173 @@
+const { test, beforeEach, afterEach } = require("node:test");
+const assert = require("node:assert/strict");
+const { ObjectId } = require("mongodb");
+const { createApp } = require("../app");
+const { fakeCollection } = require("./fakeCollection");
+
+const users = {
+  alice: { email: "alice@example.test", name: "Alice", picture: "a.png" },
+  bob: { email: "bob@example.test", name: "Bob", picture: "b.png" },
+};
+
+const draft = {
+  title: "Title",
+  image: "https://example.test/i.png",
+  category: "Nature",
+  descriptionSummary: "Short",
+  descriptionDetail: "Long",
+};
+
+let server, base, db;
+
+beforeEach(async () => {
+  db = { posts: fakeCollection(), comments: fakeCollection(), wishlist: fakeCollection() };
+  const app = createApp({
+    ...db,
+    ping: async () => {},
+    verifyToken: async (token) => {
+      if (!users[token]) throw new Error("bad token");
+      return users[token];
+    },
+  });
+  await new Promise((resolve) => (server = app.listen(0, resolve)));
+  base = `http://127.0.0.1:${server.address().port}`;
+});
+
+afterEach(() => server.close());
+
+const call = async (method, path, { as, body, origin } = {}) => {
+  const headers = {};
+  if (as) headers.authorization = `Bearer ${as}`;
+  if (body) headers["content-type"] = "application/json";
+  if (origin) headers.origin = origin;
+  const res = await fetch(base + path, { method, headers, body: body && JSON.stringify(body) });
+  const text = await res.text();
+  return { status: res.status, headers: res.headers, body: text ? JSON.parse(text) : null };
+};
+
+const createPost = async (as = "alice") =>
+  (await call("POST", "/allposts", { as, body: draft })).body.insertedId;
+
+test("every write and the wishlist need a valid login", async () => {
+  const id = new ObjectId().toString();
+  const routes = [
+    ["POST", "/allposts"],
+    ["PUT", `/allposts/${id}`],
+    ["DELETE", `/allposts/${id}`],
+    ["POST", "/comment"],
+    ["DELETE", `/comment/${id}`],
+    ["GET", "/wishlist"],
+    ["POST", "/wishlist"],
+    ["DELETE", `/wishlist/${id}`],
+  ];
+  for (const [method, path] of routes) {
+    assert.equal((await call(method, path)).status, 401, `${method} ${path}`);
+    assert.equal((await call(method, path, { as: "mallory" })).status, 401, `${method} ${path}`);
+  }
+});
+
+test("post author and time come from the server, not the request body", async () => {
+  await call("POST", "/allposts", {
+    as: "alice",
+    body: { ...draft, userEmail: "bob@example.test", timestamp: "2000-01-01", admin: true },
+  });
+  const [post] = db.posts.docs;
+  assert.equal(post.userEmail, "alice@example.test");
+  assert.equal(post.name, "Alice");
+  assert.ok(post.timestamp > new Date("2020-01-01"));
+  assert.equal(post.admin, undefined);
+});
+
+test("a post with a missing field is rejected", async () => {
+  const res = await call("POST", "/allposts", { as: "alice", body: { ...draft, title: "  " } });
+  assert.equal(res.status, 400);
+  assert.equal(db.posts.docs.length, 0);
+});
+
+test("only the owner can edit a post, and the edit keeps author and time", async () => {
+  const id = await createPost();
+  const before = { ...db.posts.docs[0] };
+
+  const stolen = await call("PUT", `/allposts/${id}`, { as: "bob", body: { ...draft, title: "Mine" } });
+  assert.equal(stolen.status, 403);
+  assert.equal(db.posts.docs[0].title, "Title");
+
+  const edited = await call("PUT", `/allposts/${id}`, { as: "alice", body: { ...draft, title: "New" } });
+  assert.equal(edited.status, 200);
+  assert.equal(db.posts.docs[0].title, "New");
+  assert.equal(db.posts.docs[0].userEmail, before.userEmail);
+  assert.deepEqual(db.posts.docs[0].timestamp, before.timestamp);
+});
+
+test("editing an unknown id creates nothing", async () => {
+  const res = await call("PUT", `/allposts/${new ObjectId()}`, { as: "alice", body: draft });
+  assert.equal(res.status, 404);
+  assert.equal(db.posts.docs.length, 0);
+});
+
+test("a malformed id answers 400 instead of hanging", async () => {
+  assert.equal((await call("GET", "/allposts/abc")).status, 400);
+});
+
+test("deleting a post also removes its comments and wishlist entries", async () => {
+  const id = await createPost();
+  await call("POST", "/comment", { as: "bob", body: { postId: id, comment: "Nice" } });
+  await call("POST", "/wishlist", { as: "bob", body: { postId: id } });
+
+  assert.equal((await call("DELETE", `/allposts/${id}`, { as: "bob" })).status, 403);
+  assert.equal((await call("DELETE", `/allposts/${id}`, { as: "alice" })).body.deletedCount, 1);
+  assert.equal(db.comments.docs.length, 0);
+  assert.equal(db.wishlist.docs.length, 0);
+});
+
+test("comments: not on own post, not empty, filtered by post, deleted only by writer", async () => {
+  const id = await createPost();
+  const other = await createPost();
+  assert.equal((await call("POST", "/comment", { as: "alice", body: { postId: id, comment: "x" } })).status, 403);
+  assert.equal((await call("POST", "/comment", { as: "bob", body: { postId: id, comment: " " } })).status, 400);
+
+  const made = await call("POST", "/comment", { as: "bob", body: { postId: id, comment: "Nice" } });
+  assert.equal(made.body.comment.commenterEmail, "bob@example.test");
+  await call("POST", "/comment", { as: "bob", body: { postId: other, comment: "Other" } });
+  assert.equal((await call("GET", `/comment?postId=${id}`)).body.length, 1);
+  assert.equal((await call("GET", "/comment")).body.length, 2);
+
+  const commentId = made.body.insertedId;
+  assert.equal((await call("DELETE", `/comment/${commentId}`, { as: "alice" })).status, 403);
+  assert.equal((await call("DELETE", `/comment/${commentId}`, { as: "bob" })).body.deletedCount, 1);
+});
+
+test("each user has a private wishlist without duplicates", async () => {
+  const id = await createPost();
+  const first = await call("POST", "/wishlist", { as: "bob", body: { postId: id } });
+  assert.ok(first.body.insertedId);
+  const again = await call("POST", "/wishlist", { as: "bob", body: { postId: id } });
+  assert.equal(again.status, 200);
+  assert.equal(again.body.alreadyAdded, true);
+
+  assert.equal((await call("GET", "/wishlist", { as: "alice" })).body.length, 0);
+  const [item] = (await call("GET", "/wishlist", { as: "bob" })).body;
+  assert.equal(item.postId, id);
+  assert.equal(item.title, "Title");
+
+  assert.equal((await call("DELETE", `/wishlist/${item._id}`, { as: "alice" })).status, 404);
+  assert.equal((await call("DELETE", `/wishlist/${item._id}`, { as: "bob" })).body.deletedCount, 1);
+});
+
+test("a database failure answers 503 on data routes and health", async () => {
+  server.close();
+  const down = async () => { throw new Error("db down"); };
+  const broken = { find: () => ({ toArray: down }) };
+  const app = createApp({ posts: broken, comments: broken, wishlist: broken, ping: down, verifyToken: down });
+  await new Promise((resolve) => (server = app.listen(0, resolve)));
+  base = `http://127.0.0.1:${server.address().port}`;
+  assert.equal((await call("GET", "/allposts")).status, 503);
+  assert.equal((await call("GET", "/health")).status, 503);
+});
+
+test("only the site's own origins are allowed by CORS", async () => {
+  const good = await call("GET", "/allposts", { origin: "https://insta-sohor.web.app" });
+  assert.equal(good.headers.get("access-control-allow-origin"), "https://insta-sohor.web.app");
+  const bad = await call("GET", "/allposts", { origin: "https://evil.example" });
+  assert.equal(bad.headers.get("access-control-allow-origin"), null);
+});
