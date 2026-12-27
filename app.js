@@ -17,6 +17,8 @@ const POST_FIELDS = {
   descriptionDetail: 20000,
 };
 
+const MINUTE = 60 * 1000;
+
 class HttpError extends Error {
   constructor(status, message) {
     super(message);
@@ -52,7 +54,7 @@ const publicDoc = ({ userEmail, commenterEmail, ownerEmail, ...doc }, user) => (
   isMine: Boolean(user?.email) && user.email === (ownerEmail ?? commenterEmail ?? userEmail),
 });
 
-function createApp({ posts, comments, wishlist, ping, verifyToken }) {
+function createApp({ posts, comments, wishlist, limits, ping, verifyToken }) {
   const app = express();
   app.use(cors({ origin: ALLOWED_ORIGINS }));
   app.use(express.json({ limit: "100kb" }));
@@ -75,6 +77,34 @@ function createApp({ posts, comments, wishlist, ping, verifyToken }) {
     if (scheme === "Bearer" && token) req.user = await verifyToken(token).catch(() => undefined);
     next();
   };
+
+  // Anyone can register any address, so writing under an email needs it to be proven.
+  const verified = (req, res, next) =>
+    next(req.user.emailVerified ? undefined : new HttpError(403, "Please verify your email first"));
+
+  // Counted in the database because serverless instances do not share memory.
+  let expiryIndex;
+  const limit = (name, max, windowMs) => (req, res, next) => {
+    const count = async () => {
+      expiryIndex ??= limits.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }).catch((error) => {
+        expiryIndex = undefined;
+        console.error(error);
+      });
+      await expiryIndex;
+      const window = Math.floor(Date.now() / windowMs);
+      const used = await limits.findOneAndUpdate(
+        { _id: `${name}:${req.user.email}:${window}` },
+        { $inc: { count: 1 }, $setOnInsert: { expiresAt: new Date((window + 1) * windowMs) } },
+        { upsert: true, returnDocument: "after" }
+      );
+      if (used.count > max) throw new HttpError(429, "Too many requests, please try again later");
+    };
+    count().then(() => next(), next);
+  };
+
+  const postWrite = [auth, verified, limit("post", 20, 60 * MINUTE)];
+  const commentWrite = [auth, verified, limit("comment", 20, 10 * MINUTE)];
+  const wishlistWrite = [auth, limit("wishlist", 60, 10 * MINUTE)];
 
   const findPost = async (id) => {
     const post = await posts.findOne({ _id: toId(id) });
@@ -105,7 +135,7 @@ function createApp({ posts, comments, wishlist, ping, verifyToken }) {
     res.send(publicDoc(await findPost(req.params.id), req.user));
   }));
 
-  app.post("/allposts", auth, handle(async (req, res) => {
+  app.post("/allposts", postWrite, handle(async (req, res) => {
     const post = {
       ...postFields(req.body),
       name: req.user.name || req.user.email,
@@ -116,13 +146,13 @@ function createApp({ posts, comments, wishlist, ping, verifyToken }) {
     res.send(await posts.insertOne(post));
   }));
 
-  app.put("/allposts/:id", auth, handle(async (req, res) => {
+  app.put("/allposts/:id", postWrite, handle(async (req, res) => {
     const post = await ownPost(req);
     const fields = { ...postFields(req.body), updatedAt: new Date() };
     res.send(await posts.updateOne({ _id: post._id }, { $set: fields }));
   }));
 
-  app.delete("/allposts/:id", auth, handle(async (req, res) => {
+  app.delete("/allposts/:id", postWrite, handle(async (req, res) => {
     const post = await ownPost(req);
     const result = await posts.deleteOne({ _id: post._id });
     await comments.deleteMany({ postId: String(post._id) });
@@ -137,7 +167,7 @@ function createApp({ posts, comments, wishlist, ping, verifyToken }) {
     res.send(found.map((comment) => publicDoc(comment, req.user)));
   }));
 
-  app.post("/comment", auth, handle(async (req, res) => {
+  app.post("/comment", commentWrite, handle(async (req, res) => {
     const comment = text(req.body?.comment, "comment", 2000);
     const post = await findPost(req.body?.postId);
     if (post.userEmail === req.user.email) {
@@ -157,7 +187,7 @@ function createApp({ posts, comments, wishlist, ping, verifyToken }) {
     res.send({ ...result, comment: publicDoc({ ...doc, _id: result.insertedId }, req.user) });
   }));
 
-  app.delete("/comment/:id", auth, handle(async (req, res) => {
+  app.delete("/comment/:id", commentWrite, handle(async (req, res) => {
     const _id = toId(req.params.id);
     const comment = await comments.findOne({ _id });
     if (!comment) throw new HttpError(404, "Comment not found");
@@ -173,7 +203,7 @@ function createApp({ posts, comments, wishlist, ping, verifyToken }) {
     res.send(saved.map((item) => publicDoc(item, req.user)));
   }));
 
-  app.post("/wishlist", auth, handle(async (req, res) => {
+  app.post("/wishlist", wishlistWrite, handle(async (req, res) => {
     const { _id, ...post } = await findPost(req.body?.postId);
     const result = await wishlist.updateOne(
       { ownerEmail: req.user.email, postId: String(_id) },
@@ -183,7 +213,7 @@ function createApp({ posts, comments, wishlist, ping, verifyToken }) {
     res.send(result.upsertedId ? { insertedId: result.upsertedId } : { alreadyAdded: true });
   }));
 
-  app.delete("/wishlist/:id", auth, handle(async (req, res) => {
+  app.delete("/wishlist/:id", wishlistWrite, handle(async (req, res) => {
     const result = await wishlist.deleteOne({ _id: toId(req.params.id), ownerEmail: req.user.email });
     if (!result.deletedCount) throw new HttpError(404, "Not in your wishlist");
     res.send(result);

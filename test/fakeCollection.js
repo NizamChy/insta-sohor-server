@@ -35,6 +35,16 @@ function fakeCollection() {
       const upsertedId = options.upsert ? insert({ ...query, ...update.$set, ...update.$setOnInsert }) : null;
       return { matchedCount: 0, modifiedCount: 0, upsertedId };
     },
+    findOneAndUpdate: async (query, update, options = {}) => {
+      let doc = docs.find((d) => matches(d, query));
+      if (!doc && options.upsert) {
+        insert({ ...query, ...update.$setOnInsert });
+        doc = docs[docs.length - 1];
+      }
+      if (doc) for (const [key, by] of Object.entries(update.$inc ?? {})) doc[key] = (doc[key] ?? 0) + by;
+      return doc ?? null;
+    },
+    createIndex: async () => "index",
     deleteOne: async (query) => remove(query, 1),
     deleteMany: async (query) => remove(query, Infinity),
   };

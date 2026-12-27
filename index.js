@@ -24,6 +24,7 @@ const app = createApp({
   posts: client.db("blogPostsDB").collection("allposts"),
   comments: client.db("commentDB").collection("comment"),
   wishlist: client.db("wishlistDB").collection("wishlist"),
+  limits: client.db("blogPostsDB").collection("ratelimits"),
   ping: () => client.db("admin").command({ ping: 1 }),
   verifyToken,
 });
