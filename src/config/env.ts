@@ -12,6 +12,12 @@ const {
 } = env;
 export const cloudinary = cloudName && apiKey && apiSecret ? { cloudName, apiKey, apiSecret } : undefined;
 
+// Comma-separated Firebase uids of the people who may moderate.
+export const ADMIN_UIDS = (env.ADMIN_UIDS || "")
+  .split(",")
+  .map((s) => s.trim())
+  .filter(Boolean);
+
 export const ALLOWED_ORIGINS = [
   "https://insta-sohor.web.app",
   "https://insta-sohor.firebaseapp.com",

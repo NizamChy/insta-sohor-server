@@ -20,7 +20,12 @@ const profile = (user: UserDoc) => ({
   createdAt: user.createdAt,
 });
 
-export function usersService(users: UsersRepository, docs: Documents, cloudinary?: CloudinaryConfig) {
+export function usersService(
+  users: UsersRepository,
+  docs: Documents,
+  cloudinary?: CloudinaryConfig,
+  adminUids: string[] = [],
+) {
   // Documents written before profiles existed only know an email; a proven email takes them over.
   const claim = async ({ uid, email }: Owner) => {
     await docs.posts.updateMany({ userEmail: email }, { $set: { authorUid: uid } });
@@ -100,7 +105,7 @@ export function usersService(users: UsersRepository, docs: Documents, cloudinary
       return followState(target, user.uid);
     },
     async me(user: Owner) {
-      return profile(await ensure(user));
+      return { ...profile(await ensure(user)), isAdmin: adminUids.includes(user.uid) };
     },
     async update(input: ProfileInput, user: Owner) {
       await ensure(user);

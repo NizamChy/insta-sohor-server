@@ -1,6 +1,6 @@
 import { MongoClient, ServerApiVersion } from "mongodb";
 import { createApp } from "./app";
-import { cloudinary, env, port } from "./config/env";
+import { ADMIN_UIDS, cloudinary, env, port } from "./config/env";
 import { collections, connectionUri } from "./db/collections";
 import { verifyToken } from "./lib/auth";
 
@@ -20,6 +20,7 @@ const app = createApp({
   ping: () => client.db("admin").command({ ping: 1 }),
   verifyToken,
   cloudinary,
+  adminUids: ADMIN_UIDS,
 });
 
 app.listen(port, () => {

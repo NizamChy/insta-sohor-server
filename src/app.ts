@@ -26,10 +26,12 @@ export interface Dependencies extends Collections {
   ping: () => Promise<unknown>;
   verifyToken: VerifyToken;
   cloudinary?: CloudinaryConfig;
+  adminUids?: string[];
 }
 
 export function createApp(deps: Dependencies) {
-  const guards = authMiddleware(deps.verifyToken);
+  const adminUids = deps.adminUids ?? [];
+  const guards = authMiddleware(deps.verifyToken, adminUids);
   const limit = rateLimiter(deps.limits);
 
   const comments = commentsRepository(deps.comments);
@@ -45,7 +47,7 @@ export function createApp(deps: Dependencies) {
     followedBy,
     deps.cloudinary,
   );
-  const users = usersService(userStore, deps, deps.cloudinary);
+  const users = usersService(userStore, deps, deps.cloudinary, adminUids);
 
   const app = express();
   app.use(cors({ origin: ALLOWED_ORIGINS }));
