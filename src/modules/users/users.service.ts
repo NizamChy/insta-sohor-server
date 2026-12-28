@@ -2,7 +2,7 @@ import type { WithId } from "mongodb";
 import type { Collections } from "../../db/collections";
 import type { UserDoc } from "../../db/types";
 import type { AuthUser } from "../../lib/auth";
-import { avatarId, avatarUpload, publicId, type CloudinaryConfig } from "../../lib/cloudinary";
+import { avatarId, avatarUpload, destroyImage, publicId, type CloudinaryConfig } from "../../lib/cloudinary";
 import { HttpError } from "../../lib/http";
 import { postsRepository } from "../posts/posts.repository";
 import type { PostsService } from "../posts/posts.service";
@@ -180,6 +180,8 @@ export function usersService(
       // The profile goes last, with any other made for the same address.
       await users.remove(uid);
       for (let left; (left = await users.findByEmail(email));) await users.remove(left.uid);
+      // Their face sits at a guessable address. A failure never undoes the deletion.
+      if (cloudinary) await destroyImage(cloudinary, avatarId(uid)).catch((error) => console.error(error));
     },
     avatarSignature(user: Owner) {
       return avatarUpload(storage(), user.uid);

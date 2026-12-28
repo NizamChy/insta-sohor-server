@@ -1,6 +1,7 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { createApp } = require("../src/app");
+const { avatarId } = require("../src/lib/cloudinary");
 const { commentsRepository } = require("../src/modules/comments/comments.repository");
 const { postsRepository } = require("../src/modules/posts/posts.repository");
 const { postsService } = require("../src/modules/posts/posts.service");
@@ -37,7 +38,7 @@ const postsHarness = () => {
     async () => [],
     cloudinary,
   );
-  return { db, discarded, service };
+  return { db, discarded, cloudinary, service };
 };
 
 const insert = async (collection, doc) => String((await collection.insertOne(doc)).insertedId);
@@ -65,10 +66,10 @@ test("removeAllByAuthor deletes a user's posts with everything hanging off them"
 
 // The users service over the same collections the posts service writes to.
 const accountHarness = () => {
-  const { db, discarded, service: posts } = postsHarness();
+  const { db, discarded, cloudinary, service: posts } = postsHarness();
   db.users = fakeCollection();
   db.reports = fakeCollection();
-  const service = usersService(usersRepository(db.users), db, posts, reportsRepository(db.reports));
+  const service = usersService(usersRepository(db.users), db, posts, reportsRepository(db.reports), cloudinary);
   return { db, discarded, service };
 };
 
@@ -118,7 +119,8 @@ const assertOnlyAliceGone = (db, discarded, { his, hisComment, hisSave, unrelate
   assert.deepEqual(bobAccount.following, ["uid-dan"]);
   assert(!bobAccount.blocking.includes(alice.uid));
   assert.deepEqual(db.posts.docs[0].likes, [bob.uid]);
-  assert.deepEqual(discarded, [`insta-sohor/posts/${alice.uid}/one`]);
+  // Her post photo, then her face.
+  assert.deepEqual(discarded, [`insta-sohor/posts/${alice.uid}/one`, avatarId(alice.uid)]);
 };
 
 test("deleteAccount removes everything that is the user's and nothing else", async () => {
