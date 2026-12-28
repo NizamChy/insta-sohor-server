@@ -49,6 +49,16 @@ export function usersRoutes(
     res.send(await service.setFollow(String(req.params.username), false, currentUser(req)));
   });
 
+  const block = [auth, verified, limit("block", 30, 10 * MINUTE)];
+
+  router.put("/:username/block", block, async (req: Request, res: Response) => {
+    res.send(await service.setBlock(String(req.params.username), true, currentUser(req)));
+  });
+
+  router.delete("/:username/block", block, async (req: Request, res: Response) => {
+    res.send(await service.setBlock(String(req.params.username), false, currentUser(req)));
+  });
+
   router.get("/:username", optionalAuth, async (req, res) => {
     res.send(await service.publicProfile(String(req.params.username), req.user));
   });

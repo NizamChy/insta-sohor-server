@@ -16,7 +16,7 @@ const bearer = (req: Request) => {
 // Use after `auth`, which guarantees a user with an email.
 export const currentUser = (req: Request) => req.user as AuthUser & { email: string };
 
-export function authMiddleware(verifyToken: VerifyToken) {
+export function authMiddleware(verifyToken: VerifyToken, adminUids: string[] = []) {
   const auth: RequestHandler = async (req, _res, next) => {
     const token = bearer(req);
     if (!token) throw new HttpError(401, "Please log in");
@@ -40,7 +40,13 @@ export function authMiddleware(verifyToken: VerifyToken) {
     next();
   };
 
-  return { auth, optionalAuth, verified };
+  // Use after `auth`.
+  const admin: RequestHandler = (req, _res, next) => {
+    if (!req.user || !adminUids.includes(req.user.uid)) throw new HttpError(403, "Admins only");
+    next();
+  };
+
+  return { auth, optionalAuth, verified, admin };
 }
 
 export type Guards = ReturnType<typeof authMiddleware>;

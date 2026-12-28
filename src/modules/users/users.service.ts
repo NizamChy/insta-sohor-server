@@ -20,7 +20,12 @@ const profile = (user: UserDoc) => ({
   createdAt: user.createdAt,
 });
 
-export function usersService(users: UsersRepository, docs: Documents, cloudinary?: CloudinaryConfig) {
+export function usersService(
+  users: UsersRepository,
+  docs: Documents,
+  cloudinary?: CloudinaryConfig,
+  adminUids: string[] = [],
+) {
   // Documents written before profiles existed only know an email; a proven email takes them over.
   const claim = async ({ uid, email }: Owner) => {
     await docs.posts.updateMany({ userEmail: email }, { $set: { authorUid: uid } });
@@ -96,11 +101,28 @@ export function usersService(users: UsersRepository, docs: Documents, cloudinary
       const target = await byUsername(username);
       if (target.uid === user.uid) throw new HttpError(400, "You can't follow yourself");
       await ensure(user);
+      // The same answer as a missing user. Unfollowing always works.
+      if (follow && (await users.blockedByOrBlocking(user.uid)).includes(target.uid)) {
+        throw new HttpError(404, "User not found");
+      }
       await (follow ? users.follow(user.uid, target.uid) : users.unfollow(user.uid, target.uid));
       return followState(target, user.uid);
     },
+    async setBlock(username: string, block: boolean, user: Owner) {
+      const target = await byUsername(username);
+      if (target.uid === user.uid) throw new HttpError(400, "You can't block yourself");
+      await ensure(user);
+      if (block) {
+        await users.block(user.uid, target.uid);
+        await users.unfollow(user.uid, target.uid);
+        await users.unfollow(target.uid, user.uid);
+      } else {
+        await users.unblock(user.uid, target.uid);
+      }
+      return { blocking: block };
+    },
     async me(user: Owner) {
-      return profile(await ensure(user));
+      return { ...profile(await ensure(user)), isAdmin: adminUids.includes(user.uid) };
     },
     async update(input: ProfileInput, user: Owner) {
       await ensure(user);
@@ -119,6 +141,12 @@ export function usersService(users: UsersRepository, docs: Documents, cloudinary
     },
     async publicProfile(username: string, viewer?: AuthUser) {
       const user = await byUsername(username);
+      // Nothing that identifies either side, whoever did the blocking.
+      if (viewer && (await users.blockedByOrBlocking(viewer.uid)).includes(user.uid)) {
+        // Only the viewer's own block can be undone by them, so say whether this is one.
+        const mine = (await users.findByUid(viewer.uid))?.blocking ?? [];
+        return { blocked: true, blockedByMe: mine.includes(user.uid) };
+      }
       return {
         ...profile(user),
         isMe: viewer?.uid === user.uid,

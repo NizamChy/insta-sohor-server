@@ -4,7 +4,7 @@ import type { PostDoc } from "../../db/types";
 
 export function postsRepository(posts: Collections["posts"]) {
   return {
-    all: () => posts.find().toArray(),
+    all: (filter: Filter<PostDoc> = {}) => posts.find(filter).toArray(),
     findById: (_id: ObjectId) => posts.findOne({ _id }),
     async page(filter: Filter<PostDoc>, page: number, limit: number) {
       const [found, total] = await Promise.all([

@@ -19,7 +19,7 @@ let server, base, db;
 
 beforeEach(async () => {
   destroyed = [];
-  db = { posts: fakeCollection(), comments: fakeCollection(), wishlist: fakeCollection(), limits: fakeCollection(), users: fakeCollection() };
+  db = { posts: fakeCollection(), comments: fakeCollection(), wishlist: fakeCollection(), limits: fakeCollection(), users: fakeCollection(), reports: fakeCollection() };
   const app = createApp({
     ...db,
     cloudinary: {
