@@ -1,5 +1,6 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
+const { createApp } = require("../src/app");
 const { commentsRepository } = require("../src/modules/comments/comments.repository");
 const { postsRepository } = require("../src/modules/posts/posts.repository");
 const { postsService } = require("../src/modules/posts/posts.service");
@@ -71,8 +72,8 @@ const accountHarness = () => {
   return { db, discarded, service };
 };
 
-test("deleteAccount removes everything that is the user's and nothing else", async () => {
-  const { db, discarded, service } = accountHarness();
+// Everything of Alice's, mixed in with things that must outlive her account.
+const seedAccounts = async (db) => {
   await insert(db.users, { uid: alice.uid, email: alice.email });
   // A profile made for her address that her account never took over.
   await insert(db.users, { uid: "unclaimed:alice", email: alice.email });
@@ -102,9 +103,10 @@ test("deleteAccount removes everything that is the user's and nothing else", asy
   await report("uid-dan", "comment", byUid);
   await report("uid-dan", "comment", byEmail);
   const unrelated = await report("uid-dan", "comment", hisComment);
+  return { his, hisComment, hisSave, unrelated };
+};
 
-  await service.deleteAccount(alice);
-
+const assertOnlyAliceGone = (db, discarded, { his, hisComment, hisSave, unrelated }) => {
   const ids = (collection) => collection.docs.map((doc) => String(doc._id));
   assert.deepEqual(ids(db.posts), [his]);
   assert.deepEqual(ids(db.comments), [hisComment]);
@@ -117,4 +119,83 @@ test("deleteAccount removes everything that is the user's and nothing else", asy
   assert(!bobAccount.blocking.includes(alice.uid));
   assert.deepEqual(db.posts.docs[0].likes, [bob.uid]);
   assert.deepEqual(discarded, [`insta-sohor/posts/${alice.uid}/one`]);
+};
+
+test("deleteAccount removes everything that is the user's and nothing else", async () => {
+  const { db, discarded, service } = accountHarness();
+  const survivors = await seedAccounts(db);
+
+  await service.deleteAccount(alice);
+
+  assertOnlyAliceGone(db, discarded, survivors);
+});
+
+// The whole app over the same fixture, with tokens for the route's three kinds of caller.
+const tokens = {
+  alice: { ...alice, emailVerified: true },
+  carol: { uid: "uid-carol", email: "carol@example.test", emailVerified: false },
+  // Proven, but with no address to match documents by.
+  nobody: { uid: alice.uid, email: "", emailVerified: true },
+};
+
+const withApp = async (t) => {
+  const db = Object.fromEntries(
+    ["posts", "comments", "wishlist", "limits", "users", "reports"].map((name) => [name, fakeCollection()]),
+  );
+  const discarded = [];
+  const app = createApp({
+    ...db,
+    ping: async () => {},
+    verifyToken: async (token) => {
+      if (!tokens[token]) throw new Error("bad token");
+      return tokens[token];
+    },
+    cloudinary: {
+      cloudName: "demo",
+      apiKey: "key",
+      apiSecret: "secret",
+      fetch: async (url, { body }) => {
+        discarded.push(body.get("public_id"));
+        return { ok: true };
+      },
+    },
+  });
+  const server = await new Promise((resolve) => {
+    const listening = app.listen(0, () => resolve(listening));
+  });
+  t.after(() => server.close());
+  const call = async (method, path, { as } = {}) => {
+    const headers = as ? { authorization: `Bearer ${as}` } : {};
+    const res = await fetch(`http://127.0.0.1:${server.address().port}${path}`, { method, headers });
+    return { status: res.status, body: await res.json() };
+  };
+  return { db, discarded, call };
+};
+
+test("DELETE /me removes the caller's account and nothing else", async (t) => {
+  const { db, discarded, call } = await withApp(t);
+  const survivors = await seedAccounts(db);
+
+  const res = await call("DELETE", "/me", { as: "alice" });
+
+  assert.equal(res.status, 200);
+  assert.deepEqual(res.body, { ok: true });
+  assertOnlyAliceGone(db, discarded, survivors);
+});
+
+test("DELETE /me deletes nothing for a caller who may not use it", async (t) => {
+  const { db, discarded, call } = await withApp(t);
+  await seedAccounts(db);
+  await insert(db.users, { uid: "uid-carol", email: "carol@example.test" });
+  const everything = () => structuredClone([db.users, db.posts, db.comments, db.wishlist, db.reports].map(
+    (collection) => collection.docs.map((doc) => ({ ...doc, _id: String(doc._id) })),
+  ));
+  const before = everything();
+
+  assert.equal((await call("DELETE", "/me", { as: "carol" })).status, 403);
+  assert.equal((await call("DELETE", "/me")).status, 401);
+  assert.equal((await call("DELETE", "/me", { as: "nobody" })).status, 401);
+
+  assert.deepEqual(everything(), before);
+  assert.deepEqual(discarded, []);
 });

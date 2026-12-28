@@ -1,5 +1,5 @@
 import { Router, type Request, type Response } from "express";
-import { parse } from "../../lib/http";
+import { HttpError, parse } from "../../lib/http";
 import { currentUser, type Guards } from "../../middleware/auth";
 import { MINUTE, type Limit } from "../../middleware/rateLimit";
 import type { PostsService } from "../posts/posts.service";
@@ -16,6 +16,14 @@ export function meRoutes(service: UsersService, { auth, verified }: Guards, limi
 
   router.patch("/", write, async (req: Request, res: Response) => {
     res.send(await service.update(parse(profileSchema, present(req.body)), currentUser(req)));
+  });
+
+  router.delete("/", write, async (req: Request, res: Response) => {
+    const user = currentUser(req);
+    // Deletion matches documents by email, and an empty one would match other people's.
+    if (!user.email) throw new HttpError(401, "Your account has no email");
+    await service.deleteAccount(user);
+    res.send({ ok: true });
   });
 
   // Open to unverified accounts, so a name and photo can be chosen while signing up.
