@@ -65,7 +65,7 @@ export function createApp(deps: Dependencies) {
   app.use(healthRoutes(deps.ping));
   app.use("/allposts", postsRoutes(posts, guards, limit));
   app.use("/comment", commentsRoutes(commentsSvc, guards, limit));
-  app.use("/wishlist", wishlistRoutes(wishlistService(wishlist, posts, authors), guards, limit));
+  app.use("/wishlist", wishlistRoutes(wishlistService(wishlist, posts, authors, hidden), guards, limit));
 
   app.use("/me", meRoutes(users, guards, limit));
   app.use("/users", usersRoutes(users, posts, guards, limit));

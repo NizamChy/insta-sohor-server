@@ -244,3 +244,27 @@ test("you cannot comment on a blocked author's post", async () => {
   assert.equal(db.comments.docs.length, 0);
   assert.equal((await comment("alice", ids.alice, "hi")).status, 200);
 });
+
+const save = (as, postId) => call("POST", "/wishlist", { as, body: { postId } });
+
+test("a blocked author's saved post is hidden from the wishlist, both directions", async () => {
+  await takeName("alice");
+  await takeName("bob");
+  const ids = { alice: await post("alice", "from alice"), bob: await post("bob", "from bob") };
+  for (const as of ["alice", "bob"]) {
+    assert.equal((await save(as, ids.alice)).status, 200);
+    assert.equal((await save(as, ids.bob)).status, 200);
+  }
+  assert.equal((await call("PUT", "/users/bob/block", { as: "alice" })).status, 200);
+
+  assert.deepEqual(await texts("/wishlist", "alice"), ["from alice"]);
+  assert.deepEqual(await texts("/wishlist", "bob"), ["from bob"]);
+});
+
+test("you cannot save a blocked author's post", async () => {
+  const ids = await aliceBlocksBob();
+  assert.equal((await save("alice", ids.bob)).status, 404);
+  assert.equal((await save("bob", ids.alice)).status, 404);
+  assert.equal(db.wishlist.docs.length, 0);
+  assert.equal((await save("alice", ids.alice)).status, 200);
+});
