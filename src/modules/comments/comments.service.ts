@@ -8,14 +8,28 @@ import type { CommentsRepository } from "./comments.repository";
 
 type Owner = AuthUser & { email: string };
 
-export function commentsService(comments: CommentsRepository, posts: PostsService, authors: Authors) {
+export function commentsService(
+  comments: CommentsRepository,
+  posts: PostsService,
+  authors: Authors,
+  hidden: (uid: string) => Promise<string[]>,
+) {
+  // Authors this viewer must not see: blocked by them, or blocking them.
+  const hiddenFrom = async (user?: AuthUser): Promise<string[]> => (user ? hidden(user.uid) : []);
+
   return {
     async list(postId: unknown, user?: AuthUser) {
       const found = await comments.list(typeof postId === "string" ? postId : undefined);
-      return (await authors(found, "photo")).map((comment) => publicDoc(comment, user));
+      const blocked = await hiddenFrom(user);
+      const visible = found.filter((comment) => !blocked.includes(comment.authorUid ?? ""));
+      return (await authors(visible, "photo")).map((comment) => publicDoc(comment, user));
     },
     async create(postId: unknown, text: string, user: Owner) {
       const post = await posts.find(postId);
+      // The same answer as a missing post, so a block is not announced.
+      if ((await hiddenFrom(user)).includes(post.authorUid ?? "")) {
+        throw new HttpError(404, "Post not found");
+      }
       const doc = {
         name: user.name || user.email,
         commenterEmail: user.email,

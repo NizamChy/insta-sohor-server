@@ -101,6 +101,10 @@ export function usersService(
       const target = await byUsername(username);
       if (target.uid === user.uid) throw new HttpError(400, "You can't follow yourself");
       await ensure(user);
+      // The same answer as a missing user. Unfollowing always works.
+      if (follow && (await users.blockedByOrBlocking(user.uid)).includes(target.uid)) {
+        throw new HttpError(404, "User not found");
+      }
       await (follow ? users.follow(user.uid, target.uid) : users.unfollow(user.uid, target.uid));
       return followState(target, user.uid);
     },
@@ -137,6 +141,10 @@ export function usersService(
     },
     async publicProfile(username: string, viewer?: AuthUser) {
       const user = await byUsername(username);
+      // Nothing that identifies either side, whoever did the blocking.
+      if (viewer && (await users.blockedByOrBlocking(viewer.uid)).includes(user.uid)) {
+        return { blocked: true };
+      }
       return {
         ...profile(user),
         isMe: viewer?.uid === user.uid,

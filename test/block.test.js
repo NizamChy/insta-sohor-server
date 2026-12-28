@@ -181,3 +181,65 @@ test("logged-out feed still shows everyone", async () => {
   assert.deepEqual(await texts("/users/bob/posts"), ["from bob"]);
   assert.equal((await call("GET", `/allposts/${ids.bob}`)).status, 200);
 });
+
+const comment = (as, postId, text) => call("POST", "/comment", { as, body: { postId, comment: text } });
+
+const commentTexts = async (postId, as) => {
+  const res = await call("GET", `/comment?postId=${postId}`, { as });
+  assert.equal(res.status, 200);
+  return res.body.map((item) => item.comment).sort();
+};
+
+test("blocked author's comments are hidden from the blocker", async () => {
+  await takeName("alice");
+  await takeName("bob");
+  const id = await post("alice", "from alice");
+  await comment("alice", id, "by alice");
+  await comment("bob", id, "by bob");
+  assert.equal((await call("PUT", "/users/bob/block", { as: "alice" })).status, 200);
+
+  assert.deepEqual(await commentTexts(id, "alice"), ["by alice"]);
+  // Mutual: the blocked side does not see the blocker's comments either.
+  assert.deepEqual(await commentTexts(id, "bob"), ["by bob"]);
+  assert.deepEqual(await commentTexts(id), ["by alice", "by bob"]);
+});
+
+test("a blocked user's public profile returns a blocked state", async () => {
+  await aliceBlocksBob();
+  for (const [path, as] of [["/users/bob", "alice"], ["/users/alice", "bob"]]) {
+    const res = await call("GET", path, { as });
+    assert.equal(res.status, 200, path);
+    assert.equal(res.body.blocked, true, path);
+    assert.deepEqual(res.body, { blocked: true }, path);
+  }
+  const anonymous = await call("GET", "/users/bob");
+  assert.equal(anonymous.body.username, "bob");
+  assert.equal(anonymous.body.blocked, undefined);
+});
+
+test("you cannot follow someone you've blocked", async () => {
+  await aliceBlocksBob();
+  assert.equal((await call("PUT", "/users/bob/follow", { as: "alice" })).status, 404);
+  assert.equal((await call("PUT", "/users/alice/follow", { as: "bob" })).status, 404);
+  assert.deepEqual(account("alice").following, []);
+  assert.deepEqual(account("bob").following ?? [], []);
+  assert.equal((await call("DELETE", "/users/bob/follow", { as: "alice" })).status, 200);
+});
+
+test("you cannot like a blocked author's post", async () => {
+  const ids = await aliceBlocksBob();
+  const like = (method, id, as) => call(method, `/allposts/${id}/like`, { as });
+  assert.equal((await like("PUT", ids.bob, "alice")).status, 404);
+  assert.equal((await like("PUT", ids.alice, "bob")).status, 404);
+  for (const stored of db.posts.docs) assert.deepEqual(stored.likes ?? [], []);
+  assert.equal((await like("DELETE", ids.bob, "alice")).status, 200);
+  assert.equal((await like("PUT", ids.alice, "alice")).status, 200);
+});
+
+test("you cannot comment on a blocked author's post", async () => {
+  const ids = await aliceBlocksBob();
+  assert.equal((await comment("alice", ids.bob, "hi")).status, 404);
+  assert.equal((await comment("bob", ids.alice, "hi")).status, 404);
+  assert.equal(db.comments.docs.length, 0);
+  assert.equal((await comment("alice", ids.alice, "hi")).status, 200);
+});

@@ -166,7 +166,11 @@ export function postsService(
       return cascade(post, post.authorUid ?? "");
     },
     async setLike(id: unknown, liked: boolean, user: Owner) {
-      const { _id } = await find(id);
+      const { _id, authorUid } = await find(id);
+      // The same answer as a missing post. Unliking always works.
+      if (liked && (await hiddenFrom(user)).includes(authorUid ?? "")) {
+        throw new HttpError(404, "Post not found");
+      }
       await (liked ? posts.like(_id, user.uid) : posts.unlike(_id, user.uid));
       return likeState((await find(id)).likes, user);
     },

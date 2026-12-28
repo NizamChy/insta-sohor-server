@@ -60,7 +60,7 @@ export function createApp(deps: Dependencies) {
   app.use(cors({ origin: ALLOWED_ORIGINS }));
   app.use(express.json({ limit: "100kb" }));
 
-  const commentsSvc = commentsService(comments, posts, authors);
+  const commentsSvc = commentsService(comments, posts, authors, hidden);
 
   app.use(healthRoutes(deps.ping));
   app.use("/allposts", postsRoutes(posts, guards, limit));
