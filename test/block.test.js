@@ -92,3 +92,36 @@ test("the hidden set is everyone I block and everyone who blocks me, once each",
   assert.deepEqual((await repository.blockedByOrBlocking("me")).sort(), ["a", "b", "c"]);
   assert.deepEqual(await repository.blockedByOrBlocking("d"), []);
 });
+
+// A profile made for an email before its owner ever signed in.
+const unclaimed = (name) =>
+  db.users.insertOne({
+    uid: `unclaimed:${name}`, email: users[name].email, username: name,
+    name: users[name].name, photo: "", bio: "", createdAt: new Date(),
+  });
+
+const assertStillBlocked = async () => {
+  assert.deepEqual(account("alice").blocking, ["uid-bob"]);
+  const repository = usersRepository(db.users);
+  assert.deepEqual(await repository.blockedByOrBlocking("uid-alice"), ["uid-bob"]);
+  assert.deepEqual(await repository.blockedByOrBlocking("uid-bob"), ["uid-alice"]);
+};
+
+test("a block on an unclaimed profile follows its owner's first sign-in", async () => {
+  await unclaimed("bob");
+  assert.equal((await call("PUT", "/users/bob/block", { as: "alice" })).status, 200);
+  assert.deepEqual(account("alice").blocking, ["unclaimed:bob"]);
+
+  await call("GET", "/me", { as: "bob" });
+  await assertStillBlocked();
+});
+
+test("a block on an unclaimed profile survives it being absorbed into an existing account", async () => {
+  await unclaimed("bob");
+  await call("PUT", "/users/bob/block", { as: "alice" });
+  // Bob's own profile already exists, from before the address was verified.
+  await db.users.insertOne({ uid: "uid-bob", email: users.bob.email, name: "Bob", photo: "", bio: "", createdAt: new Date() });
+
+  await call("GET", "/me", { as: "bob" });
+  await assertStillBlocked();
+});

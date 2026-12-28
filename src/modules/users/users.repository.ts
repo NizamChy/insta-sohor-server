@@ -47,6 +47,9 @@ export function usersRepository(users: Collections["users"]) {
     async moveFollowers(from: string, to: string) {
       await users.updateMany({ following: from }, { $addToSet: { following: to } });
       await users.updateMany({ following: from }, { $pull: { following: from } });
+      // Blocks on the old uid must keep holding under the new one.
+      await users.updateMany({ blocking: from }, { $addToSet: { blocking: to } });
+      await users.updateMany({ blocking: from }, { $pull: { blocking: from } });
     },
     countFollowers: (uid: string) => users.countDocuments({ following: uid }),
     moveToUid: (email: string, uid: string) => users.updateOne({ email }, { $set: { uid } }),
