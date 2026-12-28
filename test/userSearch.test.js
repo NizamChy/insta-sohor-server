@@ -1,6 +1,7 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { usersRepository } = require("../src/modules/users/users.repository");
+const { usersService } = require("../src/modules/users/users.service");
 const { fakeCollection } = require("./fakeCollection");
 
 const user = (username, name, extra = {}) => ({
@@ -85,4 +86,59 @@ test("searchUsers paginates and reports total", async () => {
   assert.equal(first.total, 3);
   assert.deepEqual(usernames(second), ["sam3"]);
   assert.equal(second.total, 3);
+});
+
+const viewer = { uid: "uid-alice" };
+
+const serviceWith = async (...docs) => usersService(await repositoryWith(...docs), {});
+
+test("searchUsers returns empty and does not query for short input", async (t) => {
+  const repository = await repositoryWith(user("alice", "Alice"), user("bob", "Bob"));
+  const query = t.mock.method(repository, "searchByUsernameOrName");
+  const service = usersService(repository, {});
+
+  for (const q of ["a", " ", " a ", "", undefined, ["ab", "cd"]]) {
+    assert.deepEqual(await service.searchUsers(viewer, { q }), { users: [], total: 0 });
+  }
+  assert.equal(query.mock.callCount(), 0);
+});
+
+test("searchUsers escapes regex metacharacters", async () => {
+  const service = await serviceWith(user("dotted", "a.b"), user("plain", "axb"));
+
+  const result = await service.searchUsers(viewer, { q: " a.b " });
+
+  assert.deepEqual(
+    result.users.map((found) => found.username),
+    ["dotted"],
+  );
+  assert.deepEqual(await service.searchUsers(viewer, { q: ".*" }), { users: [], total: 0 });
+  assert.deepEqual(await service.searchUsers(viewer, { q: "([" }), { users: [], total: 0 });
+});
+
+test("searchUsers excludes blocked-both-ways and self, in the public shape only", async () => {
+  const createdAt = new Date();
+  const service = await serviceWith(
+    user("alice", "Sam", { blocking: ["uid-bob"] }),
+    user("bob", "Sam"),
+    user("carol", "Sam", { blocking: ["uid-alice"] }),
+    user("dave", "Sam", { createdAt }),
+  );
+
+  assert.deepEqual(await service.searchUsers(viewer, { q: "sam" }), {
+    users: [{ username: "dave", name: "Sam", photo: "", bio: "", createdAt }],
+    total: 1,
+  });
+});
+
+test("searchUsers caps and reports total", async () => {
+  const docs = Array.from({ length: 25 }, (_, i) => user(`sam${String(i).padStart(2, "0")}`, "Sam"));
+  const service = await serviceWith(...docs);
+  const find = (query) => service.searchUsers(viewer, { q: "sam", ...query });
+
+  const first = await find({});
+  assert.equal(first.users.length, 10);
+  assert.equal(first.total, 25);
+  assert.equal((await find({ limit: "100" })).users.length, 20);
+  assert.equal((await find({ page: "3" })).users[0].username, "sam20");
 });
