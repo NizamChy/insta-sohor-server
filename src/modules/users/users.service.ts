@@ -2,13 +2,16 @@ import type { WithId } from "mongodb";
 import type { Collections } from "../../db/collections";
 import type { UserDoc } from "../../db/types";
 import type { AuthUser } from "../../lib/auth";
-import { avatarId, avatarUpload, publicId, type CloudinaryConfig } from "../../lib/cloudinary";
+import { avatarId, avatarUpload, destroyImage, publicId, type CloudinaryConfig } from "../../lib/cloudinary";
 import { HttpError, wholeNumber } from "../../lib/http";
+import { postsRepository } from "../posts/posts.repository";
+import type { PostsService } from "../posts/posts.service";
+import type { ReportsRepository } from "../reports/reports.repository";
 import type { ProfileInput } from "./users.schema";
 import type { UsersRepository } from "./users.repository";
 
 type Owner = AuthUser & { email: string };
-type Documents = Pick<Collections, "posts" | "comments" | "wishlist">;
+type Documents = Pick<Collections, "posts" | "comments" | "wishlist" | "reports">;
 
 const taken = () => new HttpError(409, "This username is taken");
 
@@ -23,6 +26,8 @@ const profile = (user: UserDoc) => ({
 export function usersService(
   users: UsersRepository,
   docs: Documents,
+  posts: PostsService,
+  reports: ReportsRepository,
   cloudinary?: CloudinaryConfig,
   adminUids: string[] = [],
 ) {
@@ -153,6 +158,31 @@ export function usersService(
         followingCount: user.following?.length ?? 0,
         ...(await followState(user, viewer?.uid)),
       };
+    },
+    // For good. Older documents carry only an email, so each step matches either.
+    async deleteAccount({ uid, email }: { uid: string; email: string }) {
+      // Both sets are read first: the reports about these outlive them otherwise.
+      const postIds = (
+        await docs.posts.find({ $or: [{ authorUid: uid }, { userEmail: email }] }).toArray()
+      ).map((post) => String(post._id));
+      const commentIds = (
+        await docs.comments
+          .find({ $or: [{ postId: { $in: postIds } }, { authorUid: uid }, { commenterEmail: email }] })
+          .toArray()
+      ).map((comment) => String(comment._id));
+      // Before anything they point at: a retry could no longer work out these ids.
+      await reports.removeForAccount({ uid, postIds, commentIds });
+      await posts.removeAllByAuthor({ uid, email });
+      await docs.comments.deleteMany({ $or: [{ authorUid: uid }, { commenterEmail: email }] });
+      // Only what they saved. What others saved of theirs went with the posts.
+      await docs.wishlist.deleteMany({ $or: [{ ownerUid: uid }, { ownerEmail: email }] });
+      await postsRepository(docs.posts).pullLikeFromAll(uid);
+      await users.pullUserRefs(uid);
+      // The profile goes last, with any other made for the same address.
+      await users.remove(uid);
+      for (let left; (left = await users.findByEmail(email));) await users.remove(left.uid);
+      // Their face sits at a guessable address. A failure never undoes the deletion.
+      if (cloudinary) await destroyImage(cloudinary, avatarId(uid)).catch((error) => console.error(error));
     },
     async searchUsers(viewer: AuthUser, query: { q?: unknown; page?: unknown; limit?: unknown }) {
       const term = typeof query.q === "string" ? query.q.trim() : "";

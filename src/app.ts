@@ -54,7 +54,8 @@ export function createApp(deps: Dependencies) {
     hidden,
     deps.cloudinary,
   );
-  const users = usersService(userStore, deps, deps.cloudinary, adminUids);
+  const reportStore = reportsRepository(deps.reports);
+  const users = usersService(userStore, deps, posts, reportStore, deps.cloudinary, adminUids);
 
   const app = express();
   app.use(cors({ origin: ALLOWED_ORIGINS }));
@@ -70,7 +71,6 @@ export function createApp(deps: Dependencies) {
   app.use("/me", meRoutes(users, guards, limit));
   app.use("/users", usersRoutes(users, posts, guards, limit));
 
-  const reportStore = reportsRepository(deps.reports);
   const reports = reportsService(reportStore, posts, comments, users);
   app.use("/reports", reportsRoutes(reports, guards, limit));
 

@@ -141,6 +141,26 @@
 
 ---
 
+## Task S5: Delete the user's avatar image (added mid-execution)
+
+Added by controller ruling: the feature's promise is "all of their data is removed," but `deleteAccount` deleted post images and never the user's Cloudinary **avatar** (`insta-sohor/avatars/<uid>`), leaving their face reachable at a predictable URL. The S4 reviewer independently rated this Important-for-the-feature. This task closes that gap.
+
+**Files:**
+- Modify: `src/modules/users/users.service.ts` (`deleteAccount`)
+- Test: `test/accountDeletion.test.js` (extend)
+
+**Interfaces:**
+- Consumes: `avatarId(uid)` and `destroyImage(config, id)` from `src/lib/cloudinary.ts` (already imported in `users.service.ts`), and the service's existing optional `cloudinary` config.
+- Produces: no new exported interface — `deleteAccount(user)` additionally removes the avatar.
+
+- [ ] **Step 1: Write failing test** — extend the S3/S4 fixtures so the fake cloudinary records `destroy`/discard targets; after `deleteAccount` (or `DELETE /me`) for alice, assert the fake cloudinary was asked to destroy `avatarId(alice.uid)` (`insta-sohor/avatars/<uid>`). Mirror how the existing posts-image discard is asserted.
+- [ ] **Step 2: Run, verify fail** (avatar not destroyed). Run: `node --import tsx --test test/accountDeletion.test.js`
+- [ ] **Step 3: Implement** — at the end of `deleteAccount` (after the user doc removal), best-effort destroy the avatar: when `cloudinary` is configured, `await destroyImage(cloudinary, avatarId(uid)).catch((e) => console.error(e))`. Match the lenient, error-swallowing style of `posts.service.ts`'s `discard` (never let a cloudinary failure abort the deletion; skip silently when cloudinary is not configured). Target `avatarId(uid)` unconditionally — Cloudinary returns "not found" harmlessly if the user never set a custom avatar.
+- [ ] **Step 4: Run full server suite, verify pass.** Run: `node --import tsx --test "test/*.test.js"`
+- [ ] **Step 5: Commit** — "delete the user's avatar image on account deletion".
+
+---
+
 ## Task C1: Client re-auth + confirm helpers
 
 **Files:**
