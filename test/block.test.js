@@ -125,3 +125,59 @@ test("a block on an unclaimed profile survives it being absorbed into an existin
   await call("GET", "/me", { as: "bob" });
   await assertStillBlocked();
 });
+
+const post = async (as, text) => {
+  const res = await call("POST", "/allposts", { as, body: { text } });
+  assert.equal(res.status, 200);
+  return res.body.insertedId;
+};
+
+// The unpaged list is a bare array; every paged one wraps it.
+const texts = async (path, as) => {
+  const res = await call("GET", path, { as });
+  assert.equal(res.status, 200);
+  return (res.body.posts ?? res.body).map((item) => item.text).sort();
+};
+
+// One post each, then Alice blocks Bob.
+const aliceBlocksBob = async () => {
+  await takeName("alice");
+  await takeName("bob");
+  const ids = { alice: await post("alice", "from alice"), bob: await post("bob", "from bob") };
+  assert.equal((await call("PUT", "/users/bob/block", { as: "alice" })).status, 200);
+  return ids;
+};
+
+test("a blocked author's posts vanish from the all-posts feed for both sides", async () => {
+  await aliceBlocksBob();
+  for (const path of ["/allposts", "/allposts?page=1", "/allposts?page=1&search=from"]) {
+    assert.deepEqual(await texts(path, "alice"), ["from alice"], path);
+    assert.deepEqual(await texts(path, "bob"), ["from bob"], path);
+  }
+  assert.equal((await call("GET", "/allposts?page=1", { as: "alice" })).body.total, 1);
+  assert.deepEqual(await texts("/users/bob/posts", "alice"), []);
+  assert.deepEqual(await texts("/users/alice/posts", "bob"), []);
+  assert.deepEqual(await texts("/users/alice/posts", "alice"), ["from alice"]);
+
+  // A follow that outlived the block must not bring the posts back.
+  account("alice").following = ["uid-bob", "uid-alice"];
+  account("bob").following = ["uid-alice", "uid-bob"];
+  assert.deepEqual(await texts("/allposts?page=1&feed=following", "alice"), ["from alice"]);
+  assert.deepEqual(await texts("/allposts?page=1&feed=following", "bob"), ["from bob"]);
+});
+
+test("a blocked author's single post 404s for the blocker", async () => {
+  const ids = await aliceBlocksBob();
+  assert.equal((await call("GET", `/allposts/${ids.bob}`, { as: "alice" })).status, 404);
+  assert.equal((await call("GET", `/allposts/${ids.alice}`, { as: "bob" })).status, 404);
+  assert.equal((await call("GET", `/allposts/${ids.alice}`, { as: "alice" })).status, 200);
+});
+
+test("logged-out feed still shows everyone", async () => {
+  const ids = await aliceBlocksBob();
+  const both = ["from alice", "from bob"];
+  assert.deepEqual(await texts("/allposts"), both);
+  assert.deepEqual(await texts("/allposts?page=1"), both);
+  assert.deepEqual(await texts("/users/bob/posts"), ["from bob"]);
+  assert.equal((await call("GET", `/allposts/${ids.bob}`)).status, 200);
+});

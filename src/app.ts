@@ -44,12 +44,14 @@ export function createApp(deps: Dependencies) {
   const userStore = usersRepository(deps.users);
   const authors = authorsService(userStore);
   const followedBy = async (uid: string) => (await userStore.findByUid(uid))?.following ?? [];
+  const hidden = (uid: string) => userStore.blockedByOrBlocking(uid);
   const posts = postsService(
     postsRepository(deps.posts),
     comments,
     wishlist,
     authors,
     followedBy,
+    hidden,
     deps.cloudinary,
   );
   const users = usersService(userStore, deps, deps.cloudinary, adminUids);

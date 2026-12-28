@@ -41,6 +41,7 @@ export function postsService(
   wishlist: WishlistRepository,
   authors: Authors,
   followedBy: (uid: string) => Promise<string[]>,
+  hidden: (uid: string) => Promise<string[]>,
   cloudinary?: CloudinaryConfig,
 ) {
   const likeState = (likes: string[] = [], user?: AuthUser) => ({
@@ -55,8 +56,17 @@ export function postsService(
       commentCount: counts.get(String(post._id)) ?? 0,
     }));
   };
+  // Authors this viewer must not see: blocked by them, or blocking them.
+  const hiddenFrom = async (user?: AuthUser): Promise<string[]> => (user ? hidden(user.uid) : []);
+  // Narrows any author condition already on the filter, so both have to hold.
+  const visible = async (filter: Filter<PostDoc>, user?: AuthUser): Promise<Filter<PostDoc>> => {
+    const blocked = await hiddenFrom(user);
+    if (!blocked.length) return filter;
+    return { ...filter, authorUid: { ...(filter.authorUid as object), $nin: blocked } };
+  };
+
   const paged = async (filter: Filter<PostDoc>, page: number, limit: number, user?: AuthUser) => {
-    const { found, total } = await posts.page(filter, page, limit);
+    const { found, total } = await posts.page(await visible(filter, user), page, limit);
     return { posts: await show(found, user), total };
   };
 
@@ -103,7 +113,7 @@ export function postsService(
   return {
     find,
     async listAll(user?: AuthUser) {
-      return show(await posts.all(), user);
+      return show(await posts.all(await visible({}, user)), user);
     },
     async listPage(query: PostQuery, page: number, limit: number, user?: AuthUser) {
       const filter = postFilter(query);
@@ -114,11 +124,15 @@ export function postsService(
       return paged(filter, page, limit, user);
     },
     async get(id: unknown, user?: AuthUser) {
-      return (await show([await find(id)], user))[0];
+      const post = await find(id);
+      // The same answer as a missing post, so a block is not announced.
+      if ((await hiddenFrom(user)).includes(post.authorUid ?? "")) throw new HttpError(404, "Post not found");
+      return (await show([post], user))[0];
     },
     listByAuthor(authorUid: string, query: { page?: unknown; limit?: unknown }, user?: AuthUser) {
       const page = wholeNumber(query.page, 1, 10000);
-      return paged({ authorUid }, page, wholeNumber(query.limit, 9, 50), user);
+      // An operator, not a bare value, so the hidden set can be added beside it.
+      return paged({ authorUid: { $in: [authorUid] } }, page, wholeNumber(query.limit, 9, 50), user);
     },
     create(input: PostInput, user: Owner) {
       checkPhoto(input.image, user);
