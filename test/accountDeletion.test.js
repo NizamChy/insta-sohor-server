@@ -40,7 +40,8 @@ const insert = async (collection, doc) => String((await collection.insertOne(doc
 
 test("removeAllByAuthor deletes a user's posts with everything hanging off them", async () => {
   const { db, discarded, service } = postsHarness();
-  const first = await insert(db.posts, { authorUid: alice.uid, userEmail: alice.email, image: photo(alice.uid, "one") });
+  // Written under an address she no longer uses, so only the uid says whose it is.
+  const first = await insert(db.posts, { authorUid: alice.uid, userEmail: "old@example.test", image: photo(alice.uid, "one") });
   // Written before posts carried a uid, so only the email says whose it is.
   const legacy = await insert(db.posts, { userEmail: alice.email, image: photo(alice.uid, "two") });
   const kept = await insert(db.posts, { authorUid: bob.uid, userEmail: bob.email, image: photo(bob.uid, "three") });
