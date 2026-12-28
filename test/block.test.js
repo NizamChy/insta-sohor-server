@@ -210,7 +210,8 @@ test("a blocked user's public profile returns a blocked state", async () => {
     const res = await call("GET", path, { as });
     assert.equal(res.status, 200, path);
     assert.equal(res.body.blocked, true, path);
-    assert.deepEqual(res.body, { blocked: true }, path);
+    // Only the one who did the blocking is told so, and nothing else either way.
+    assert.deepEqual(res.body, { blocked: true, blockedByMe: as === "alice" }, path);
   }
   const anonymous = await call("GET", "/users/bob");
   assert.equal(anonymous.body.username, "bob");

@@ -143,7 +143,9 @@ export function usersService(
       const user = await byUsername(username);
       // Nothing that identifies either side, whoever did the blocking.
       if (viewer && (await users.blockedByOrBlocking(viewer.uid)).includes(user.uid)) {
-        return { blocked: true };
+        // Only the viewer's own block can be undone by them, so say whether this is one.
+        const mine = (await users.findByUid(viewer.uid))?.blocking ?? [];
+        return { blocked: true, blockedByMe: mine.includes(user.uid) };
       }
       return {
         ...profile(user),
