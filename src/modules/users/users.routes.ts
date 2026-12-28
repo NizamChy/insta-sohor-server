@@ -49,6 +49,12 @@ export function usersRoutes(
   const router = Router();
   const follow = [auth, verified, limit("follow", 60, 10 * MINUTE)];
 
+  const search = [auth, limit("userSearch", 60, MINUTE)];
+
+  router.get("/", search, async (req: Request, res: Response) => {
+    res.send(await service.searchUsers(currentUser(req), req.query));
+  });
+
   router.put("/:username/follow", follow, async (req: Request, res: Response) => {
     res.send(await service.setFollow(String(req.params.username), true, currentUser(req)));
   });

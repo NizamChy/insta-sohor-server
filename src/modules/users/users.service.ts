@@ -3,7 +3,7 @@ import type { Collections } from "../../db/collections";
 import type { UserDoc } from "../../db/types";
 import type { AuthUser } from "../../lib/auth";
 import { avatarId, avatarUpload, destroyImage, publicId, type CloudinaryConfig } from "../../lib/cloudinary";
-import { HttpError } from "../../lib/http";
+import { HttpError, wholeNumber } from "../../lib/http";
 import { postsRepository } from "../posts/posts.repository";
 import type { PostsService } from "../posts/posts.service";
 import type { ReportsRepository } from "../reports/reports.repository";
@@ -183,6 +183,22 @@ export function usersService(
       for (let left; (left = await users.findByEmail(email));) await users.remove(left.uid);
       // Their face sits at a guessable address. A failure never undoes the deletion.
       if (cloudinary) await destroyImage(cloudinary, avatarId(uid)).catch((error) => console.error(error));
+    },
+    async searchUsers(viewer: AuthUser, query: { q?: unknown; page?: unknown; limit?: unknown }) {
+      const term = typeof query.q === "string" ? query.q.trim() : "";
+      if (term.length < 2) return { users: [], total: 0 };
+      // Escaped like post search, so the text is only ever matched literally.
+      const pattern = term.slice(0, 200).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const page = wholeNumber(query.page, 1, 10000);
+      const limit = wholeNumber(query.limit, 10, 20);
+      const { found, total } = await users.searchByUsernameOrName({
+        pattern,
+        hidden: await users.blockedByOrBlocking(viewer.uid),
+        viewerUid: viewer.uid,
+        skip: (page - 1) * limit,
+        limit,
+      });
+      return { users: found.map(profile), total };
     },
     avatarSignature(user: Owner) {
       return avatarUpload(storage(), user.uid);

@@ -42,6 +42,26 @@ export function usersRepository(users: Collections["users"]) {
       const blockers = await users.find({ blocking: uid }).toArray();
       return [...new Set([...own, ...blockers.map((user) => user.uid)])];
     },
+    // `pattern` must already be escaped. Accounts without a username are never listed.
+    async searchByUsernameOrName(opts: {
+      pattern: string;
+      hidden: string[];
+      viewerUid: string;
+      skip: number;
+      limit: number;
+    }) {
+      const match = { $regex: opts.pattern, $options: "i" };
+      const filter = {
+        username: { $type: "string" as const },
+        $or: [{ username: match }, { name: match }],
+        uid: { $nin: [...opts.hidden, opts.viewerUid] },
+      };
+      const [found, total] = await Promise.all([
+        users.find(filter).sort({ username: 1 }).skip(opts.skip).limit(opts.limit).toArray(),
+        users.countDocuments(filter),
+      ]);
+      return { found, total };
+    },
     findUnclaimed: (email: string) => users.findOne({ email, uid: { $regex: `^${UNCLAIMED}` } }),
     remove: (uid: string) => users.deleteOne({ uid }),
     async pullUserRefs(uid: string) {

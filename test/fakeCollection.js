@@ -4,7 +4,9 @@ const { ObjectId } = require("mongodb");
 const matches = (doc, query) =>
   Object.entries(query).every(([key, value]) =>
     key === "$or"
-      ? value.some((branch) => matches(doc, branch))
+      ? value.some((sub) => matches(doc, sub))
+      : value?.$type === "string"
+      ? typeof doc[key] === "string"
       : value?.$in !== undefined || value?.$nin !== undefined
       ? (value.$in?.includes(doc[key]) ?? true) && !value.$nin?.includes(doc[key])
       : value?.$regex !== undefined
