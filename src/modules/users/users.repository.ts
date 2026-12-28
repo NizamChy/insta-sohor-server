@@ -11,6 +11,7 @@ export function usersRepository(users: Collections["users"]) {
         { username: 1 },
         { unique: true, partialFilterExpression: { username: { $type: "string" } } },
       ),
+      users.createIndex({ blocking: 1 }),
     ]).catch((error) => {
       indexes = undefined;
       throw error;
@@ -33,6 +34,14 @@ export function usersRepository(users: Collections["users"]) {
     },
     follow: (uid: string, other: string) => users.updateOne({ uid }, { $addToSet: { following: other } }),
     unfollow: (uid: string, other: string) => users.updateOne({ uid }, { $pull: { following: other } }),
+    block: (uid: string, other: string) => users.updateOne({ uid }, { $addToSet: { blocking: other } }),
+    unblock: (uid: string, other: string) => users.updateOne({ uid }, { $pull: { blocking: other } }),
+    // Blocking hides both ways: whom this account blocks, and who blocks it.
+    async blockedByOrBlocking(uid: string) {
+      const own = (await users.findOne({ uid }))?.blocking ?? [];
+      const blockers = await users.find({ blocking: uid }).toArray();
+      return [...new Set([...own, ...blockers.map((user) => user.uid)])];
+    },
     findUnclaimed: (email: string) => users.findOne({ email, uid: { $regex: `^${UNCLAIMED}` } }),
     remove: (uid: string) => users.deleteOne({ uid }),
     async moveFollowers(from: string, to: string) {

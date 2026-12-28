@@ -61,6 +61,8 @@ export interface UserDoc {
   claimedAt?: Date;
   // The uids of the people this account follows.
   following?: string[];
+  // The uids of the people this account blocks.
+  blocking?: string[];
 }
 
 export interface ReportDoc {

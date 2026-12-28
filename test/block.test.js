@@ -1,0 +1,94 @@
+const { test, beforeEach, afterEach } = require("node:test");
+const assert = require("node:assert/strict");
+const { createApp } = require("../src/app");
+const { usersRepository } = require("../src/modules/users/users.repository");
+const { fakeCollection } = require("./fakeCollection");
+
+const users = {
+  alice: { uid: "uid-alice", email: "alice@example.test", name: "Alice", picture: "a.png", emailVerified: true },
+  bob: { uid: "uid-bob", email: "bob@example.test", name: "Bob", picture: "b.png", emailVerified: true },
+  carol: { uid: "uid-carol", email: "carol@example.test", name: "Carol", picture: "c.png", emailVerified: false },
+};
+
+let server, base, db;
+
+beforeEach(async () => {
+  db = { posts: fakeCollection(), comments: fakeCollection(), wishlist: fakeCollection(), limits: fakeCollection(), users: fakeCollection(), reports: fakeCollection() };
+  const app = createApp({
+    ...db,
+    ping: async () => {},
+    verifyToken: async (token) => {
+      if (!users[token]) throw new Error("bad token");
+      return users[token];
+    },
+  });
+  await new Promise((resolve) => (server = app.listen(0, resolve)));
+  base = `http://127.0.0.1:${server.address().port}`;
+});
+
+afterEach(() => server.close());
+
+const call = async (method, path, { as, body } = {}) => {
+  const headers = {};
+  if (as) headers.authorization = `Bearer ${as}`;
+  if (body) headers["content-type"] = "application/json";
+  const res = await fetch(base + path, { method, headers, body: body && JSON.stringify(body) });
+  const text = await res.text();
+  return { status: res.status, body: text ? JSON.parse(text) : null };
+};
+
+const takeName = async (as) => {
+  await call("GET", "/me", { as });
+  assert.equal((await call("PATCH", "/me", { as, body: { username: as } })).status, 200);
+};
+
+const account = (name) => db.users.docs.find((user) => user.uid === users[name].uid);
+
+test("blocking rejects blocking yourself", async () => {
+  await takeName("alice");
+  assert.equal((await call("PUT", "/users/alice/block", { as: "alice" })).status, 400);
+  assert.equal(account("alice").blocking, undefined);
+});
+
+test("blocking removes any follow in both directions", async () => {
+  await takeName("alice");
+  await takeName("bob");
+  await call("PUT", "/users/bob/follow", { as: "alice" });
+  await call("PUT", "/users/alice/follow", { as: "bob" });
+  assert.deepEqual(account("alice").following, ["uid-bob"]);
+  assert.deepEqual(account("bob").following, ["uid-alice"]);
+
+  assert.equal((await call("PUT", "/users/bob/block", { as: "alice" })).status, 200);
+  assert.deepEqual(account("alice").following, []);
+  assert.deepEqual(account("bob").following, []);
+});
+
+test("block then unblock toggles state", async () => {
+  await takeName("bob");
+  const blocked = await call("PUT", "/users/bob/block", { as: "alice" });
+  assert.deepEqual(blocked.body, { blocking: true });
+  await call("PUT", "/users/bob/block", { as: "alice" });
+  assert.deepEqual(account("alice").blocking, ["uid-bob"]);
+  const unblocked = await call("DELETE", "/users/bob/block", { as: "alice" });
+  assert.deepEqual(unblocked.body, { blocking: false });
+  assert.deepEqual(account("alice").blocking, []);
+});
+
+test("blocking needs a verified login and an existing user", async () => {
+  await takeName("bob");
+  assert.equal((await call("PUT", "/users/bob/block")).status, 401);
+  assert.equal((await call("PUT", "/users/bob/block", { as: "carol" })).status, 403);
+  assert.equal((await call("DELETE", "/users/bob/block", { as: "carol" })).status, 403);
+  assert.equal((await call("PUT", "/users/nobody/block", { as: "alice" })).status, 404);
+});
+
+test("the hidden set is everyone I block and everyone who blocks me, once each", async () => {
+  const store = fakeCollection();
+  await store.insertOne({ uid: "me", blocking: ["a", "b"] });
+  await store.insertOne({ uid: "b", blocking: ["me"] });
+  await store.insertOne({ uid: "c", blocking: ["me"] });
+  await store.insertOne({ uid: "d" });
+  const repository = usersRepository(store);
+  assert.deepEqual((await repository.blockedByOrBlocking("me")).sort(), ["a", "b", "c"]);
+  assert.deepEqual(await repository.blockedByOrBlocking("d"), []);
+});

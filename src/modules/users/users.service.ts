@@ -104,6 +104,19 @@ export function usersService(
       await (follow ? users.follow(user.uid, target.uid) : users.unfollow(user.uid, target.uid));
       return followState(target, user.uid);
     },
+    async setBlock(username: string, block: boolean, user: Owner) {
+      const target = await byUsername(username);
+      if (target.uid === user.uid) throw new HttpError(400, "You can't block yourself");
+      await ensure(user);
+      if (block) {
+        await users.block(user.uid, target.uid);
+        await users.unfollow(user.uid, target.uid);
+        await users.unfollow(target.uid, user.uid);
+      } else {
+        await users.unblock(user.uid, target.uid);
+      }
+      return { blocking: block };
+    },
     async me(user: Owner) {
       return { ...profile(await ensure(user)), isAdmin: adminUids.includes(user.uid) };
     },
