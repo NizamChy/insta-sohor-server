@@ -165,6 +165,13 @@ export function postsService(
       const post = await find(id);
       return cascade(post, post.authorUid ?? "");
     },
+    // For account deletion. Older posts carry only an email, so either one marks a post as theirs.
+    // One at a time, so a photo two posts share is freed after the last of them.
+    async removeAllByAuthor({ uid, email }: { uid: string; email: string }) {
+      const found = await posts.all({ $or: [{ authorUid: uid }, { userEmail: email }] });
+      for (const post of found) await cascade(post, uid);
+      return { postIds: found.map((post) => String(post._id)) };
+    },
     async setLike(id: unknown, liked: boolean, user: Owner) {
       const { _id, authorUid } = await find(id);
       // The same answer as a missing post. Unliking always works.
