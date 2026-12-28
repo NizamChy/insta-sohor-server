@@ -62,3 +62,18 @@ export interface UserDoc {
   // The uids of the people this account follows.
   following?: string[];
 }
+
+export interface ReportDoc {
+  _id?: ObjectId;
+  reporterUid: string;
+  targetType: "post" | "comment" | "user";
+  // The post or comment id, or the reported user's uid.
+  targetId: string;
+  reason: "spam" | "harassment" | "nudity" | "other";
+  note?: string;
+  status: "open" | "actioned" | "dismissed";
+  createdAt: Date;
+  resolvedAt?: Date;
+  // The admin's uid.
+  resolvedBy?: string;
+}

@@ -11,6 +11,7 @@ test("without DB_NAME the old three databases are used", () => {
     wishlist: "wishlistDB.wishlist",
     limits: "blogPostsDB.ratelimits",
     users: "blogPostsDB.users",
+    reports: "blogPostsDB.reports",
   });
 });
 
@@ -21,6 +22,7 @@ test("with DB_NAME everything lives in that one database", () => {
     wishlist: "instasohor.wishlist",
     limits: "instasohor.ratelimits",
     users: "instasohor.users",
+    reports: "instasohor.reports",
   });
 });
 
