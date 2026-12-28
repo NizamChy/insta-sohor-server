@@ -70,7 +70,7 @@ const accountHarness = () => {
   db.users = fakeCollection();
   db.reports = fakeCollection();
   const service = usersService(usersRepository(db.users), db, posts, reportsRepository(db.reports), cloudinary);
-  return { db, discarded, service };
+  return { db, discarded, posts, service };
 };
 
 // Everything of Alice's, mixed in with things that must outlive her account.
@@ -127,6 +127,23 @@ test("deleteAccount removes everything that is the user's and nothing else", asy
   const { db, discarded, service } = accountHarness();
   const survivors = await seedAccounts(db);
 
+  await service.deleteAccount(alice);
+
+  assertOnlyAliceGone(db, discarded, survivors);
+});
+
+test("deleteAccount retried after failing partway still clears the reports", async () => {
+  const { db, discarded, posts, service } = accountHarness();
+  const survivors = await seedAccounts(db);
+  const { removeAllByAuthor } = posts;
+  // The posts go, and with them any way to find what was reported, then the call fails.
+  posts.removeAllByAuthor = async (author) => {
+    posts.removeAllByAuthor = removeAllByAuthor;
+    await removeAllByAuthor(author);
+    throw new Error("connection lost");
+  };
+
+  await assert.rejects(service.deleteAccount(alice), /connection lost/);
   await service.deleteAccount(alice);
 
   assertOnlyAliceGone(db, discarded, survivors);

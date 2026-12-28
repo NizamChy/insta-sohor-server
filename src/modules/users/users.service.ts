@@ -170,11 +170,12 @@ export function usersService(
           .find({ $or: [{ postId: { $in: postIds } }, { authorUid: uid }, { commenterEmail: email }] })
           .toArray()
       ).map((comment) => String(comment._id));
+      // Before anything they point at: a retry could no longer work out these ids.
+      await reports.removeForAccount({ uid, postIds, commentIds });
       await posts.removeAllByAuthor({ uid, email });
       await docs.comments.deleteMany({ $or: [{ authorUid: uid }, { commenterEmail: email }] });
       // Only what they saved. What others saved of theirs went with the posts.
       await docs.wishlist.deleteMany({ $or: [{ ownerUid: uid }, { ownerEmail: email }] });
-      await reports.removeForAccount({ uid, postIds, commentIds });
       await postsRepository(docs.posts).pullLikeFromAll(uid);
       await users.pullUserRefs(uid);
       // The profile goes last, with any other made for the same address.
