@@ -44,6 +44,9 @@ export function usersRepository(users: Collections["users"]) {
     },
     findUnclaimed: (email: string) => users.findOne({ email, uid: { $regex: `^${UNCLAIMED}` } }),
     remove: (uid: string) => users.deleteOne({ uid }),
+    async pullUserRefs(uid: string) {
+      await users.updateMany({}, { $pull: { following: uid, blocking: uid } });
+    },
     async moveFollowers(from: string, to: string) {
       await users.updateMany({ following: from }, { $addToSet: { following: to } });
       await users.updateMany({ following: from }, { $pull: { following: from } });

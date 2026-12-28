@@ -23,6 +23,9 @@ export function postsRepository(posts: Collections["posts"]) {
     update: (_id: ObjectId, fields: Partial<PostDoc>) => posts.updateOne({ _id }, { $set: fields }),
     like: (_id: ObjectId, uid: string) => posts.updateOne({ _id }, { $addToSet: { likes: uid } }),
     unlike: (_id: ObjectId, uid: string) => posts.updateOne({ _id }, { $pull: { likes: uid } }),
+    async pullLikeFromAll(uid: string) {
+      await posts.updateMany({}, { $pull: { likes: uid } });
+    },
     remove: (_id: ObjectId) => posts.deleteOne({ _id }),
   };
 }

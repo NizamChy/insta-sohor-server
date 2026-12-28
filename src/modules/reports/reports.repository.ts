@@ -52,6 +52,23 @@ export function reportsRepository(reports: Collections["reports"]) {
       reports.updateMany({ targetType, targetId, status: "open" }, resolved("actioned", adminUid)),
     dismiss: (_id: ObjectId, adminUid: string) =>
       reports.updateOne({ _id, status: "open" }, resolved("dismissed", adminUid)),
+    async removeForAccount({
+      uid,
+      postIds,
+      commentIds,
+    }: {
+      uid: string;
+      postIds: string[];
+      commentIds: string[];
+    }) {
+      await reports.deleteMany({
+        $or: [
+          { reporterUid: uid },
+          { targetType: "user", targetId: uid },
+          { targetId: { $in: [...postIds, ...commentIds] } },
+        ],
+      });
+    },
   };
 }
 
