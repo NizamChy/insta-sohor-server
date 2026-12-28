@@ -18,6 +18,9 @@ import { healthRoutes } from "./modules/health/health.routes";
 import { postsRepository } from "./modules/posts/posts.repository";
 import { postsRoutes } from "./modules/posts/posts.routes";
 import { postsService } from "./modules/posts/posts.service";
+import { reportsRepository } from "./modules/reports/reports.repository";
+import { reportsRoutes } from "./modules/reports/reports.routes";
+import { reportsService } from "./modules/reports/reports.service";
 import { wishlistRepository } from "./modules/wishlist/wishlist.repository";
 import { wishlistRoutes } from "./modules/wishlist/wishlist.routes";
 import { wishlistService } from "./modules/wishlist/wishlist.service";
@@ -60,6 +63,9 @@ export function createApp(deps: Dependencies) {
 
   app.use("/me", meRoutes(users, guards, limit));
   app.use("/users", usersRoutes(users, posts, guards, limit));
+
+  const reports = reportsService(reportsRepository(deps.reports), posts, comments, users);
+  app.use("/reports", reportsRoutes(reports, guards, limit));
 
   app.use(notFound);
   app.use(errorHandler);
