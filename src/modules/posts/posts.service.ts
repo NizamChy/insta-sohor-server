@@ -90,6 +90,16 @@ export function postsService(
     await destroyImage(cloudinary, publicId(cloudinary, url)!).catch((error) => console.error(error));
   };
 
+  // Delete the post and everything hanging off it. The photo is freed against
+  // `photoUid`'s folder, so an admin acting on a report still frees the author's image.
+  const cascade = async (post: PostDoc, photoUid: string) => {
+    const result = await posts.remove(post._id!);
+    await comments.removeForPost(String(post._id));
+    await wishlist.removeForPost(String(post._id));
+    await discard(post.image, photoUid);
+    return result;
+  };
+
   return {
     find,
     async listAll(user?: AuthUser) {
@@ -133,12 +143,13 @@ export function postsService(
       return result;
     },
     async remove(id: unknown, user: Owner) {
-      const post = await own(id, user);
-      const result = await posts.remove(post._id);
-      await comments.removeForPost(String(post._id));
-      await wishlist.removeForPost(String(post._id));
-      await discard(post.image, user.uid);
-      return result;
+      return cascade(await own(id, user), user.uid);
+    },
+    // Ownership is not checked: the owner uses this to act on a report. The photo is
+    // freed against the post author's own folder, never the acting admin's.
+    async removeAsAdmin(id: unknown) {
+      const post = await find(id);
+      return cascade(post, post.authorUid ?? "");
     },
     async setLike(id: unknown, liked: boolean, user: Owner) {
       const { _id } = await find(id);

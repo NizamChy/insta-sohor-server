@@ -11,6 +11,8 @@ import { authorsService } from "./modules/users/authors";
 import { usersRepository } from "./modules/users/users.repository";
 import { meRoutes, usersRoutes } from "./modules/users/users.routes";
 import { usersService } from "./modules/users/users.service";
+import { adminRoutes } from "./modules/admin/admin.routes";
+import { adminService } from "./modules/admin/admin.service";
 import { commentsRepository } from "./modules/comments/comments.repository";
 import { commentsRoutes } from "./modules/comments/comments.routes";
 import { commentsService } from "./modules/comments/comments.service";
@@ -56,16 +58,22 @@ export function createApp(deps: Dependencies) {
   app.use(cors({ origin: ALLOWED_ORIGINS }));
   app.use(express.json({ limit: "100kb" }));
 
+  const commentsSvc = commentsService(comments, posts, authors);
+
   app.use(healthRoutes(deps.ping));
   app.use("/allposts", postsRoutes(posts, guards, limit));
-  app.use("/comment", commentsRoutes(commentsService(comments, posts, authors), guards, limit));
+  app.use("/comment", commentsRoutes(commentsSvc, guards, limit));
   app.use("/wishlist", wishlistRoutes(wishlistService(wishlist, posts, authors), guards, limit));
 
   app.use("/me", meRoutes(users, guards, limit));
   app.use("/users", usersRoutes(users, posts, guards, limit));
 
-  const reports = reportsService(reportsRepository(deps.reports), posts, comments, users);
+  const reportStore = reportsRepository(deps.reports);
+  const reports = reportsService(reportStore, posts, comments, users);
   app.use("/reports", reportsRoutes(reports, guards, limit));
+
+  const admin = adminService(reportStore, posts, commentsSvc, comments, authors);
+  app.use("/admin", adminRoutes(admin, guards));
 
   app.use(notFound);
   app.use(errorHandler);

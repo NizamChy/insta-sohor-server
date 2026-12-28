@@ -41,6 +41,13 @@ export function commentsService(comments: CommentsRepository, posts: PostsServic
       }
       return comments.remove(_id);
     },
+    // Ownership is not checked: the owner uses this to act on a report.
+    async removeAsAdmin(id: unknown) {
+      const _id = toId(id);
+      const comment = await comments.findById(_id);
+      if (!comment) throw new HttpError(404, "Comment not found");
+      return comments.remove(_id);
+    },
   };
 }
 
