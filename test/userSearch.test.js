@@ -1,5 +1,6 @@
-const { test } = require("node:test");
+const { test, describe, beforeEach, afterEach } = require("node:test");
 const assert = require("node:assert/strict");
+const { createApp } = require("../src/app");
 const { usersRepository } = require("../src/modules/users/users.repository");
 const { usersService } = require("../src/modules/users/users.service");
 const { fakeCollection } = require("./fakeCollection");
@@ -141,4 +142,101 @@ test("searchUsers caps and reports total", async () => {
   assert.equal(first.total, 25);
   assert.equal((await find({ limit: "100" })).users.length, 20);
   assert.equal((await find({ page: "3" })).users[0].username, "sam20");
+});
+
+describe("GET /users?q=", () => {
+  const tokens = {
+    alice: { uid: "uid-alice", email: "alice@example.test", name: "Alice", picture: "a.png", emailVerified: true },
+    bob: { uid: "uid-bob", email: "bob@example.test", name: "Bob", picture: "b.png", emailVerified: true },
+    carol: { uid: "uid-carol", email: "carol@example.test", name: "Carol", picture: "c.png", emailVerified: false },
+  };
+
+  let server, base, db;
+
+  beforeEach(async () => {
+    db = {
+      posts: fakeCollection(),
+      comments: fakeCollection(),
+      wishlist: fakeCollection(),
+      limits: fakeCollection(),
+      users: fakeCollection(),
+      reports: fakeCollection(),
+    };
+    const app = createApp({
+      ...db,
+      ping: async () => {},
+      verifyToken: async (token) => {
+        if (!tokens[token]) throw new Error("bad token");
+        return tokens[token];
+      },
+    });
+    await new Promise((resolve) => (server = app.listen(0, resolve)));
+    base = `http://127.0.0.1:${server.address().port}`;
+  });
+
+  afterEach(() => server.close());
+
+  const call = async (method, path, { as, body } = {}) => {
+    const headers = {};
+    if (as) headers.authorization = `Bearer ${as}`;
+    if (body) headers["content-type"] = "application/json";
+    const res = await fetch(base + path, { method, headers, body: body && JSON.stringify(body) });
+    const text = await res.text();
+    return { status: res.status, body: text ? JSON.parse(text) : null };
+  };
+
+  const takeName = async (as) => {
+    await call("GET", "/me", { as });
+    assert.equal((await call("PATCH", "/me", { as, body: { username: as } })).status, 200);
+  };
+
+  test("returns matching users in the public shape only", async () => {
+    await takeName("alice");
+    await takeName("bob");
+
+    const { status, body } = await call("GET", "/users?q=bob", { as: "alice" });
+
+    assert.equal(status, 200);
+    assert.equal(body.total, 1);
+    assert.equal(body.users[0].username, "bob");
+    assert.deepEqual(Object.keys(body.users[0]).sort(), ["bio", "createdAt", "name", "photo", "username"]);
+  });
+
+  test("requires auth", async () => {
+    assert.equal((await call("GET", "/users?q=bob")).status, 401);
+  });
+
+  test("excludes the caller and blocked users", async () => {
+    await takeName("alice");
+    await takeName("bob");
+    // A third match, so that an empty result cannot pass this test.
+    await db.users.insertOne(user("dave", "Sam"));
+    for (const account of db.users.docs) account.name = "Sam";
+    assert.equal((await call("PUT", "/users/bob/block", { as: "alice" })).status, 200);
+
+    const { body } = await call("GET", "/users?q=sam", { as: "alice" });
+
+    assert.deepEqual(
+      body.users.map((found) => found.username),
+      ["dave"],
+    );
+    assert.equal(body.total, 1);
+  });
+
+  test("omits username-less unverified accounts", async () => {
+    await takeName("alice");
+    assert.equal((await call("GET", "/me", { as: "carol" })).status, 200);
+    assert.ok(db.users.docs.some((account) => account.uid === "uid-carol"));
+
+    const { status, body } = await call("GET", "/users?q=carol", { as: "alice" });
+
+    assert.equal(status, 200);
+    assert.deepEqual(body, { users: [], total: 0 });
+  });
+
+  test("is rate limited", async () => {
+    for (let i = 0; i < 60; i++) await call("GET", "/users?q=bob", { as: "alice" });
+
+    assert.equal((await call("GET", "/users?q=bob", { as: "alice" })).status, 429);
+  });
 });
