@@ -1,11 +1,13 @@
-const { test, describe, beforeEach, afterEach } = require("node:test");
-const assert = require("node:assert/strict");
-const { createApp } = require("../src/app");
-const { usersRepository } = require("../src/modules/users/users.repository");
-const { usersService } = require("../src/modules/users/users.service");
-const { fakeCollection } = require("./fakeCollection");
+import { test, describe, beforeEach, afterEach } from "node:test";
+import type { Server } from "node:http";
+import assert from "node:assert/strict";
+import { createApp } from "../src/app";
+import { usersRepository, type UsersRepository } from "../src/modules/users/users.repository";
+import { usersService } from "../src/modules/users/users.service";
+import { fakeCollection, type Doc } from "./fakeCollection";
+import { fakeDb, listen, verifyWith, type CallOptions, type FakeDb, type Tokens } from "./harness";
 
-const user = (username, name, extra = {}) => ({
+const user = (username: string | undefined, name: string, extra: Doc = {}) => ({
   uid: `uid-${username ?? name}`,
   email: `${username ?? name}@example.test`,
   ...(username && { username }),
@@ -16,13 +18,17 @@ const user = (username, name, extra = {}) => ({
   ...extra,
 });
 
-const repositoryWith = async (...docs) => {
+const repositoryWith = async (...docs: Doc[]) => {
   const collection = fakeCollection();
   for (const doc of docs) await collection.insertOne(doc);
   return usersRepository(collection);
 };
 
-const search = (repository, pattern, opts = {}) =>
+const search = (
+  repository: UsersRepository,
+  pattern: string,
+  opts: Partial<Parameters<UsersRepository["searchByUsernameOrName"]>[0]> = {},
+) =>
   repository.searchByUsernameOrName({
     pattern,
     hidden: [],
@@ -32,7 +38,7 @@ const search = (repository, pattern, opts = {}) =>
     ...opts,
   });
 
-const usernames = ({ found }) => found.map((doc) => doc.username);
+const usernames = ({ found }: { found: Doc[] }) => found.map((doc) => doc.username);
 
 test("searchUsers matches on username and on name", async () => {
   const repository = await repositoryWith(
@@ -89,14 +95,18 @@ test("searchUsers paginates and reports total", async () => {
   assert.equal(second.total, 3);
 });
 
-const viewer = { uid: "uid-alice" };
+const viewer = { uid: "uid-alice", emailVerified: true };
 
-const serviceWith = async (...docs) => usersService(await repositoryWith(...docs), {});
+// Search only reads users, so the service gets nothing else to work with.
+const searchService = (repository: UsersRepository) =>
+  usersService(repository, {} as never, {} as never, {} as never);
+
+const serviceWith = async (...docs: Doc[]) => searchService(await repositoryWith(...docs));
 
 test("searchUsers returns empty and does not query for short input", async (t) => {
   const repository = await repositoryWith(user("alice", "Alice"), user("bob", "Bob"));
   const query = t.mock.method(repository, "searchByUsernameOrName");
-  const service = usersService(repository, {});
+  const service = searchService(repository);
 
   for (const q of ["a", " ", " a ", "", undefined, ["ab", "cd"]]) {
     assert.deepEqual(await service.searchUsers(viewer, { q }), { users: [], total: 0 });
@@ -135,7 +145,7 @@ test("searchUsers excludes blocked-both-ways and self, in the public shape only"
 test("searchUsers caps and reports total", async () => {
   const docs = Array.from({ length: 25 }, (_, i) => user(`sam${String(i).padStart(2, "0")}`, "Sam"));
   const service = await serviceWith(...docs);
-  const find = (query) => service.searchUsers(viewer, { q: "sam", ...query });
+  const find = (query: object) => service.searchUsers(viewer, { q: "sam", ...query });
 
   const first = await find({});
   assert.equal(first.users.length, 10);
@@ -145,47 +155,50 @@ test("searchUsers caps and reports total", async () => {
 });
 
 describe("GET /users?q=", () => {
-  const tokens = {
-    alice: { uid: "uid-alice", email: "alice@example.test", name: "Alice", picture: "a.png", emailVerified: true },
+  const tokens: Tokens = {
+    alice: {
+      uid: "uid-alice",
+      email: "alice@example.test",
+      name: "Alice",
+      picture: "a.png",
+      emailVerified: true,
+    },
     bob: { uid: "uid-bob", email: "bob@example.test", name: "Bob", picture: "b.png", emailVerified: true },
-    carol: { uid: "uid-carol", email: "carol@example.test", name: "Carol", picture: "c.png", emailVerified: false },
+    carol: {
+      uid: "uid-carol",
+      email: "carol@example.test",
+      name: "Carol",
+      picture: "c.png",
+      emailVerified: false,
+    },
   };
 
-  let server, base, db;
+  let server: Server;
+  let base: string;
+  let db: FakeDb;
 
   beforeEach(async () => {
-    db = {
-      posts: fakeCollection(),
-      comments: fakeCollection(),
-      wishlist: fakeCollection(),
-      limits: fakeCollection(),
-      users: fakeCollection(),
-      reports: fakeCollection(),
-    };
+    db = fakeDb();
     const app = createApp({
       ...db,
       ping: async () => {},
-      verifyToken: async (token) => {
-        if (!tokens[token]) throw new Error("bad token");
-        return tokens[token];
-      },
+      verifyToken: verifyWith(tokens),
     });
-    await new Promise((resolve) => (server = app.listen(0, resolve)));
-    base = `http://127.0.0.1:${server.address().port}`;
+    ({ server, base } = await listen(app));
   });
 
   afterEach(() => server.close());
 
-  const call = async (method, path, { as, body } = {}) => {
-    const headers = {};
+  const call = async (method: string, path: string, { as, body }: CallOptions = {}) => {
+    const headers: Record<string, string> = {};
     if (as) headers.authorization = `Bearer ${as}`;
     if (body) headers["content-type"] = "application/json";
-    const res = await fetch(base + path, { method, headers, body: body && JSON.stringify(body) });
+    const res = await fetch(base + path, { method, headers, body: body ? JSON.stringify(body) : undefined });
     const text = await res.text();
     return { status: res.status, body: text ? JSON.parse(text) : null };
   };
 
-  const takeName = async (as) => {
+  const takeName = async (as: string) => {
     await call("GET", "/me", { as });
     assert.equal((await call("PATCH", "/me", { as, body: { username: as } })).status, 200);
   };
@@ -217,7 +230,7 @@ describe("GET /users?q=", () => {
     const { body } = await call("GET", "/users?q=sam", { as: "alice" });
 
     assert.deepEqual(
-      body.users.map((found) => found.username),
+      body.users.map((found: Doc) => found.username),
       ["dave"],
     );
     assert.equal(body.total, 1);

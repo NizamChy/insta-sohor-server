@@ -1,48 +1,60 @@
-const { test, beforeEach, afterEach } = require("node:test");
-const assert = require("node:assert/strict");
-const { createApp } = require("../src/app");
-const { usersRepository } = require("../src/modules/users/users.repository");
-const { fakeCollection } = require("./fakeCollection");
+import { test, beforeEach, afterEach } from "node:test";
+import type { Server } from "node:http";
+import assert from "node:assert/strict";
+import { createApp } from "../src/app";
+import { usersRepository } from "../src/modules/users/users.repository";
+import { fakeCollection, type Doc } from "./fakeCollection";
+import { fakeDb, listen, verifyWith, type CallOptions, type FakeDb, type Tokens } from "./harness";
 
-const users = {
-  alice: { uid: "uid-alice", email: "alice@example.test", name: "Alice", picture: "a.png", emailVerified: true },
+const users: Tokens = {
+  alice: {
+    uid: "uid-alice",
+    email: "alice@example.test",
+    name: "Alice",
+    picture: "a.png",
+    emailVerified: true,
+  },
   bob: { uid: "uid-bob", email: "bob@example.test", name: "Bob", picture: "b.png", emailVerified: true },
-  carol: { uid: "uid-carol", email: "carol@example.test", name: "Carol", picture: "c.png", emailVerified: false },
+  carol: {
+    uid: "uid-carol",
+    email: "carol@example.test",
+    name: "Carol",
+    picture: "c.png",
+    emailVerified: false,
+  },
 };
 
-let server, base, db;
+let server: Server;
+let base: string;
+let db: FakeDb;
 
 beforeEach(async () => {
-  db = { posts: fakeCollection(), comments: fakeCollection(), wishlist: fakeCollection(), limits: fakeCollection(), users: fakeCollection(), reports: fakeCollection() };
+  db = fakeDb();
   const app = createApp({
     ...db,
     ping: async () => {},
-    verifyToken: async (token) => {
-      if (!users[token]) throw new Error("bad token");
-      return users[token];
-    },
+    verifyToken: verifyWith(users),
   });
-  await new Promise((resolve) => (server = app.listen(0, resolve)));
-  base = `http://127.0.0.1:${server.address().port}`;
+  ({ server, base } = await listen(app));
 });
 
 afterEach(() => server.close());
 
-const call = async (method, path, { as, body } = {}) => {
-  const headers = {};
+const call = async (method: string, path: string, { as, body }: CallOptions = {}) => {
+  const headers: Record<string, string> = {};
   if (as) headers.authorization = `Bearer ${as}`;
   if (body) headers["content-type"] = "application/json";
-  const res = await fetch(base + path, { method, headers, body: body && JSON.stringify(body) });
+  const res = await fetch(base + path, { method, headers, body: body ? JSON.stringify(body) : undefined });
   const text = await res.text();
   return { status: res.status, body: text ? JSON.parse(text) : null };
 };
 
-const takeName = async (as) => {
+const takeName = async (as: string) => {
   await call("GET", "/me", { as });
   assert.equal((await call("PATCH", "/me", { as, body: { username: as } })).status, 200);
 };
 
-const account = (name) => db.users.docs.find((user) => user.uid === users[name].uid);
+const account = (name: string) => db.users.docs.find((user) => user.uid === users[name].uid)!;
 
 test("blocking rejects blocking yourself", async () => {
   await takeName("alice");
@@ -94,10 +106,15 @@ test("the hidden set is everyone I block and everyone who blocks me, once each",
 });
 
 // A profile made for an email before its owner ever signed in.
-const unclaimed = (name) =>
+const unclaimed = (name: string) =>
   db.users.insertOne({
-    uid: `unclaimed:${name}`, email: users[name].email, username: name,
-    name: users[name].name, photo: "", bio: "", createdAt: new Date(),
+    uid: `unclaimed:${name}`,
+    email: users[name].email,
+    username: name,
+    name: users[name].name,
+    photo: "",
+    bio: "",
+    createdAt: new Date(),
   });
 
 const assertStillBlocked = async () => {
@@ -120,23 +137,30 @@ test("a block on an unclaimed profile survives it being absorbed into an existin
   await unclaimed("bob");
   await call("PUT", "/users/bob/block", { as: "alice" });
   // Bob's own profile already exists, from before the address was verified.
-  await db.users.insertOne({ uid: "uid-bob", email: users.bob.email, name: "Bob", photo: "", bio: "", createdAt: new Date() });
+  await db.users.insertOne({
+    uid: "uid-bob",
+    email: users.bob.email,
+    name: "Bob",
+    photo: "",
+    bio: "",
+    createdAt: new Date(),
+  });
 
   await call("GET", "/me", { as: "bob" });
   await assertStillBlocked();
 });
 
-const post = async (as, text) => {
+const post = async (as: string, text: string) => {
   const res = await call("POST", "/allposts", { as, body: { text } });
   assert.equal(res.status, 200);
   return res.body.insertedId;
 };
 
 // The unpaged list is a bare array; every paged one wraps it.
-const texts = async (path, as) => {
+const texts = async (path: string, as?: string) => {
   const res = await call("GET", path, { as });
   assert.equal(res.status, 200);
-  return (res.body.posts ?? res.body).map((item) => item.text).sort();
+  return (res.body.posts ?? res.body).map((item: Doc) => item.text).sort();
 };
 
 // One post each, then Alice blocks Bob.
@@ -182,12 +206,13 @@ test("logged-out feed still shows everyone", async () => {
   assert.equal((await call("GET", `/allposts/${ids.bob}`)).status, 200);
 });
 
-const comment = (as, postId, text) => call("POST", "/comment", { as, body: { postId, comment: text } });
+const comment = (as: string, postId: string, text: string) =>
+  call("POST", "/comment", { as, body: { postId, comment: text } });
 
-const commentTexts = async (postId, as) => {
+const commentTexts = async (postId: string, as?: string) => {
   const res = await call("GET", `/comment?postId=${postId}`, { as });
   assert.equal(res.status, 200);
-  return res.body.map((item) => item.comment).sort();
+  return res.body.map((item: Doc) => item.comment).sort();
 };
 
 test("blocked author's comments are hidden from the blocker", async () => {
@@ -206,7 +231,10 @@ test("blocked author's comments are hidden from the blocker", async () => {
 
 test("a blocked user's public profile returns a blocked state", async () => {
   await aliceBlocksBob();
-  for (const [path, as] of [["/users/bob", "alice"], ["/users/alice", "bob"]]) {
+  for (const [path, as] of [
+    ["/users/bob", "alice"],
+    ["/users/alice", "bob"],
+  ]) {
     const res = await call("GET", path, { as });
     assert.equal(res.status, 200, path);
     assert.equal(res.body.blocked, true, path);
@@ -229,7 +257,7 @@ test("you cannot follow someone you've blocked", async () => {
 
 test("you cannot like a blocked author's post", async () => {
   const ids = await aliceBlocksBob();
-  const like = (method, id, as) => call(method, `/allposts/${id}/like`, { as });
+  const like = (method: string, id: string, as: string) => call(method, `/allposts/${id}/like`, { as });
   assert.equal((await like("PUT", ids.bob, "alice")).status, 404);
   assert.equal((await like("PUT", ids.alice, "bob")).status, 404);
   for (const stored of db.posts.docs) assert.deepEqual(stored.likes ?? [], []);
@@ -245,7 +273,7 @@ test("you cannot comment on a blocked author's post", async () => {
   assert.equal((await comment("alice", ids.alice, "hi")).status, 200);
 });
 
-const save = (as, postId) => call("POST", "/wishlist", { as, body: { postId } });
+const save = (as: string, postId: string) => call("POST", "/wishlist", { as, body: { postId } });
 
 test("a blocked author's saved post is hidden from the wishlist, both directions", async () => {
   await takeName("alice");

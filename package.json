@@ -9,11 +9,11 @@
   "scripts": {
     "dev": "tsx watch src/index.ts",
     "start": "tsx src/index.ts",
-    "lint": "eslint src",
+    "lint": "eslint src test",
     "typecheck": "tsc",
-    "format": "prettier --write src",
-    "format:check": "prettier --check src",
-    "test": "node --import tsx --test \"test/*.test.js\""
+    "format": "prettier --write src test",
+    "format:check": "prettier --check src test",
+    "test": "node --import tsx --test \"test/*.test.ts\""
   },
   "keywords": [],
   "author": "Nizam Chowdhury",
