@@ -1,12 +1,15 @@
-const test = require("node:test");
-const assert = require("node:assert");
-const { connectionUri, collections } = require("../src/db/collections");
-const { postsRepository } = require("../src/modules/posts/posts.repository");
-const { usersRepository } = require("../src/modules/users/users.repository");
-const { reportsRepository } = require("../src/modules/reports/reports.repository");
-const { fakeCollection } = require("./fakeCollection");
+import test from "node:test";
+import assert from "node:assert";
+import type { MongoClient } from "mongodb";
+import { connectionUri, collections } from "../src/db/collections";
+import { postsRepository } from "../src/modules/posts/posts.repository";
+import { usersRepository } from "../src/modules/users/users.repository";
+import { reportsRepository } from "../src/modules/reports/reports.repository";
+import { fakeCollection } from "./fakeCollection";
 
-const fakeClient = { db: (db) => ({ collection: (name) => `${db}.${name}` }) };
+const fakeClient = {
+  db: (db: string) => ({ collection: (name: string) => `${db}.${name}` }),
+} as unknown as MongoClient;
 
 test("without DB_NAME the old three databases are used", () => {
   assert.deepStrictEqual(collections(fakeClient, {}), {
@@ -31,7 +34,10 @@ test("with DB_NAME everything lives in that one database", () => {
 });
 
 test("MONGODB_URI wins over DB_USER and DB_PASS", () => {
-  assert.strictEqual(connectionUri({ MONGODB_URI: "mongodb://new", DB_USER: "a", DB_PASS: "b" }), "mongodb://new");
+  assert.strictEqual(
+    connectionUri({ MONGODB_URI: "mongodb://new", DB_USER: "a", DB_PASS: "b" }),
+    "mongodb://new",
+  );
   assert.match(connectionUri({ DB_USER: "a@b", DB_PASS: "p:w" }), /^mongodb\+srv:\/\/a%40b:p%3Aw@cluster0\./);
 });
 
@@ -42,7 +48,10 @@ test("pullLikeFromAll removes a user's like from every post", async () => {
 
   await postsRepository(posts).pullLikeFromAll("u2");
 
-  assert.deepStrictEqual(posts.docs.map((post) => post.likes), [["u1"], []]);
+  assert.deepStrictEqual(
+    posts.docs.map((post) => post.likes),
+    [["u1"], []],
+  );
 });
 
 test("pullUserRefs removes a user from everyone's following and blocking", async () => {
@@ -71,5 +80,8 @@ test("removeForAccount deletes reports by, about, or on the content of an accoun
 
   await reportsRepository(reports).removeForAccount({ uid: "u2", postIds: ["p1"], commentIds: ["c1"] });
 
-  assert.deepStrictEqual(reports.docs.map((report) => report.targetId), ["u3"]);
+  assert.deepStrictEqual(
+    reports.docs.map((report) => report.targetId),
+    ["u3"],
+  );
 });

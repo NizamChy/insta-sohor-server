@@ -1,47 +1,63 @@
-const { test, beforeEach, afterEach } = require("node:test");
-const assert = require("node:assert/strict");
-const { ObjectId } = require("mongodb");
-const { createApp } = require("../src/app");
-const { fakeCollection } = require("./fakeCollection");
+import { test, beforeEach, afterEach } from "node:test";
+import type { Server } from "node:http";
+import assert from "node:assert/strict";
+import { ObjectId } from "mongodb";
+import { createApp } from "../src/app";
+import {
+  fakeCloudinary,
+  fakeDb,
+  listen,
+  verifyWith,
+  type CallOptions,
+  type FakeDb,
+  type Tokens,
+} from "./harness";
 
-const users = {
-  alice: { uid: "uid-alice", email: "alice@example.test", name: "Alice", picture: "a.png", emailVerified: true },
+const users: Tokens = {
+  alice: {
+    uid: "uid-alice",
+    email: "alice@example.test",
+    name: "Alice",
+    picture: "a.png",
+    emailVerified: true,
+  },
   bob: { uid: "uid-bob", email: "bob@example.test", name: "Bob", picture: "b.png", emailVerified: true },
-  carol: { uid: "uid-carol", email: "carol@example.test", name: "Carol", picture: "c.png", emailVerified: false },
+  carol: {
+    uid: "uid-carol",
+    email: "carol@example.test",
+    name: "Carol",
+    picture: "c.png",
+    emailVerified: false,
+  },
 };
 
 const draft = { text: "Title" };
-let destroyed;
+let destroyed: string[];
 
-let server, base, db;
+let server: Server;
+let base: string;
+let db: FakeDb;
 
 beforeEach(async () => {
   destroyed = [];
-  db = { posts: fakeCollection(), comments: fakeCollection(), wishlist: fakeCollection(), limits: fakeCollection(), users: fakeCollection(), reports: fakeCollection() };
+  db = fakeDb();
   const app = createApp({
     ...db,
-    cloudinary: {
-      cloudName: "demo", apiKey: "key", apiSecret: "shh",
-      fetch: async (url, { body }) => (destroyed.push(body.get("public_id")), { ok: true }),
-    },
+    cloudinary: fakeCloudinary(destroyed),
     ping: async () => {},
-    verifyToken: async (token) => {
-      if (!users[token]) throw new Error("bad token");
-      return users[token];
-    },
+    verifyToken: verifyWith(users),
   });
-  await new Promise((resolve) => (server = app.listen(0, resolve)));
-  base = `http://127.0.0.1:${server.address().port}`;
+  ({ server, base } = await listen(app));
 });
 
 afterEach(() => server.close());
 
-const call = async (method, path, { as, body, origin } = {}) => {
-  const headers = {};
+const call = async (method: string, path: string, { as, body, origin }: CallOptions = {}) => {
+  const headers: Record<string, string> = {};
   if (as) headers.authorization = `Bearer ${as}`;
   if (body) headers["content-type"] = "application/json";
   if (origin) headers.origin = origin;
-  const res = await fetch(base + path, { method, headers, body: body && JSON.stringify(body) });
+  const res = await fetch(base + path, { method, headers, body: body ? JSON.stringify(body) : undefined });
   const text = await res.text();
   return { status: res.status, headers: res.headers, body: text ? JSON.parse(text) : null };
 };
@@ -49,16 +65,16 @@ const call = async (method, path, { as, body, origin } = {}) => {
 const createPost = async (as = "alice") =>
   (await call("POST", "/allposts", { as, body: draft })).body.insertedId;
 
-const report = (as, targetType, targetId, extra = {}) =>
+const report = (as: string | undefined, targetType: string, targetId: string, extra: object = {}) =>
   call("POST", "/reports", { as, body: { targetType, targetId, reason: "spam", ...extra } });
 
-const createComment = async (as, postId) =>
+const createComment = async (as: string, postId: string) =>
   (await call("POST", "/comment", { as, body: { postId, comment: "Nice" } })).body.insertedId;
 
 // A profile, with its username, is what a user report points at.
-const takeName = async (as) => {
+const takeName = async (as: string) => {
   await call("GET", "/me", { as });
-  db.users.docs.find((user) => user.uid === users[as].uid).username = as;
+  db.users.docs.find((user) => user.uid === users[as].uid)!.username = as;
 };
 
 test("a verified user can report another user's post", async () => {

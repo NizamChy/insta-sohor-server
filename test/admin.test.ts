@@ -1,68 +1,84 @@
-const { test, beforeEach, afterEach } = require("node:test");
-const assert = require("node:assert/strict");
-const { createApp } = require("../src/app");
-const { fakeCollection } = require("./fakeCollection");
+import { test, beforeEach, afterEach } from "node:test";
+import type { Server } from "node:http";
+import assert from "node:assert/strict";
+import { createApp } from "../src/app";
+import {
+  fakeCloudinary,
+  fakeDb,
+  listen,
+  verifyWith,
+  type CallOptions,
+  type FakeDb,
+  type Tokens,
+} from "./harness";
 
-const users = {
-  alice: { uid: "uid-alice", email: "alice@example.test", name: "Alice", picture: "a.png", emailVerified: true },
+const users: Tokens = {
+  alice: {
+    uid: "uid-alice",
+    email: "alice@example.test",
+    name: "Alice",
+    picture: "a.png",
+    emailVerified: true,
+  },
   bob: { uid: "uid-bob", email: "bob@example.test", name: "Bob", picture: "b.png", emailVerified: true },
-  carol: { uid: "uid-carol", email: "carol@example.test", name: "Carol", picture: "c.png", emailVerified: false },
+  carol: {
+    uid: "uid-carol",
+    email: "carol@example.test",
+    name: "Carol",
+    picture: "c.png",
+    emailVerified: false,
+  },
   dave: { uid: "uid-dave", email: "dave@example.test", name: "Dave", picture: "d.png", emailVerified: true },
   erin: { uid: "uid-erin", email: "erin@example.test", name: "Erin", picture: "e.png", emailVerified: true },
 };
 
-let destroyed;
+let destroyed: string[];
 
-let server, base, db;
+let server: Server;
+let base: string;
+let db: FakeDb;
 
 beforeEach(async () => {
   destroyed = [];
-  db = { posts: fakeCollection(), comments: fakeCollection(), wishlist: fakeCollection(), limits: fakeCollection(), users: fakeCollection(), reports: fakeCollection() };
+  db = fakeDb();
   const app = createApp({
     ...db,
-    cloudinary: {
-      cloudName: "demo", apiKey: "key", apiSecret: "shh",
-      fetch: async (url, { body }) => (destroyed.push(body.get("public_id")), { ok: true }),
-    },
+    cloudinary: fakeCloudinary(destroyed),
     ping: async () => {},
-    verifyToken: async (token) => {
-      if (!users[token]) throw new Error("bad token");
-      return users[token];
-    },
+    verifyToken: verifyWith(users),
     adminUids: ["uid-alice"],
   });
-  await new Promise((resolve) => (server = app.listen(0, resolve)));
-  base = `http://127.0.0.1:${server.address().port}`;
+  ({ server, base } = await listen(app));
 });
 
 afterEach(() => server.close());
 
-const call = async (method, path, { as, body } = {}) => {
-  const headers = {};
+const call = async (method: string, path: string, { as, body }: CallOptions = {}) => {
+  const headers: Record<string, string> = {};
   if (as) headers.authorization = `Bearer ${as}`;
   if (body) headers["content-type"] = "application/json";
-  const res = await fetch(base + path, { method, headers, body: body && JSON.stringify(body) });
+  const res = await fetch(base + path, { method, headers, body: body ? JSON.stringify(body) : undefined });
   const text = await res.text();
   return { status: res.status, headers: res.headers, body: text ? JSON.parse(text) : null };
 };
 
-const createPost = async (as, body = { text: "Title" }) =>
+const createPost = async (as: string, body: object = { text: "Title" }) =>
   (await call("POST", "/allposts", { as, body })).body.insertedId;
 
 // A cloudinary address inside the author's own folder, so the server will free it.
-const authorImage = (uid, name = "pic") =>
+const authorImage = (uid: string, name = "pic") =>
   `https://res.cloudinary.com/demo/image/upload/v1/insta-sohor/posts/${uid}/${name}.png`;
 
-const createComment = async (as, postId) =>
+const createComment = async (as: string, postId: string) =>
   (await call("POST", "/comment", { as, body: { postId, comment: "Nice" } })).body.insertedId;
 
-const report = (as, targetType, targetId, extra = {}) =>
+const report = (as: string | undefined, targetType: string, targetId: string, extra: object = {}) =>
   call("POST", "/reports", { as, body: { targetType, targetId, reason: "spam", ...extra } });
 
 // Give a user a username by touching /me, as a user report points at a profile.
-const takeName = async (as) => {
+const takeName = async (as: string) => {
   await call("GET", "/me", { as });
-  db.users.docs.find((user) => user.uid === users[as].uid).username = as;
+  db.users.docs.find((user) => user.uid === users[as].uid)!.username = as;
 };
 
 test("me reports admin status from the allowlist", async () => {
@@ -74,10 +90,7 @@ test("admin endpoints reject non-admins and anonymous", async () => {
   assert.equal((await call("GET", "/admin/reports")).status, 401);
   assert.equal((await call("GET", "/admin/reports", { as: "bob" })).status, 403);
   assert.equal((await call("POST", "/admin/reports/anything/dismiss", { as: "bob" })).status, 403);
-  assert.equal(
-    (await call("DELETE", "/admin/reports/post/anything/content", { as: "bob" })).status,
-    403,
-  );
+  assert.equal((await call("DELETE", "/admin/reports/post/anything/content", { as: "bob" })).status, 403);
 });
 
 test("grouped list collapses duplicate reports to one target with a safe preview", async () => {
