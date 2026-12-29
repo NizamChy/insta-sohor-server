@@ -1,6 +1,6 @@
 # Insta Sohor — API
 
-REST API for [Insta Sohor](https://insta-sohor.web.app): profiles, posts, comments and wishlists.
+REST API for [Insta Sohor](https://insta-sohor.web.app): profiles, posts, comments, follows, wishlists, people search, reports and blocking.
 
 **Live:** https://insta-sohor-server.vercel.app · **Web client:** [insta-sohor-client](https://github.com/NizamChy/insta-sohor-client)
 
@@ -14,6 +14,8 @@ Node.js 22, TypeScript, Express 5, Zod, MongoDB Atlas, `jose` for Firebase ID to
 - Writing posts and comments also needs a verified email.
 - Ownership is checked on the server by Firebase uid; author and time are set from the token, never from the request body.
 - Avatars are uploaded straight to Cloudinary with a server signature; the API secret never reaches the browser.
+- Moderation endpoints answer only to the Firebase uids listed in `ADMIN_UIDS`.
+- A block works both ways and is enforced on the server while signed in: posts, comments, profiles and search results are hidden from both people.
 - Owners' email addresses are never returned. Responses carry an `isMine` flag instead.
 - Rate limits are stored in the database, so they hold across serverless instances.
 - CORS allows only the app's own origins and local development.
@@ -32,21 +34,32 @@ Node.js 22, TypeScript, Express 5, Zod, MongoDB Atlas, `jose` for Firebase ID to
 | DELETE | `/allposts/:id` | owner | Delete a post with its comments, saved copies and photo |
 | GET | `/comment?postId=` | optional | Comments of a post |
 | POST | `/comment` | verified | Comment on a post (`postId`, `comment`) |
-| PUT, DELETE | `/users/:username/follow` | verified | Follow or unfollow a person |
 | DELETE | `/comment/:id` | owner | Delete your comment, or any comment on your post |
 | GET | `/me` | user | Your profile, created on first call |
 | PATCH | `/me` | verified | Change `username`, `name`, `bio` or `photo` |
 | POST | `/me/avatar/signature` | verified | Signed Cloudinary upload for your avatar |
 | PUT | `/me/basics` | user | Set `name` and `photo` while signing up |
+| DELETE | `/me` | verified | Delete your account data: profile, posts, comments, saved posts, reports and photos |
+| GET | `/users?q=` | user | Search people by username or name (2 characters at least); returns `{ users, total }`, paged with `page` and `limit` |
 | GET | `/users/:username` | optional | Public profile |
 | GET | `/users/:username/posts` | optional | That person's posts, paged |
+| PUT, DELETE | `/users/:username/follow` | verified | Follow or unfollow a person |
+| PUT, DELETE | `/users/:username/block` | verified | Block or unblock a person; blocking also removes follows both ways |
 | GET | `/wishlist` | user | Your saved posts |
 | POST | `/wishlist` | user | Save a post (`postId`) |
 | DELETE | `/wishlist/:id` | owner | Remove a saved post |
+| POST | `/reports` | verified | Report a post, comment or person (`targetType`, `targetId`, `reason`, optional `note`) |
+| GET | `/admin/reports` | admin | Open reports, grouped by what was reported |
+| POST | `/admin/reports/:id/dismiss` | admin | Dismiss a report |
+| DELETE | `/admin/reports/:targetType/:targetId/content` | admin | Delete the reported post or comment |
 
 `GET /allposts?page=1&feed=following` needs a login and returns only posts by people you follow.
 
 A post needs `text` (5000 characters at most) or a photo uploaded by its author. A comment may hold 2000 characters.
+
+A report's `targetType` is `post`, `comment` or `user` (then `targetId` is the username), and its `reason` is `spam`, `harassment`, `nudity` or `other`.
+
+`DELETE /me` removes the data only. The client deletes the Firebase login itself, after asking the person to sign in again.
 
 Errors come back as `{ "message": "..." }` with a matching status: 400, 401, 403, 404, 409, 429, 501 or 503.
 
@@ -69,6 +82,7 @@ Create a `.env` file (it is git-ignored):
 | `DB_NAME` | Database that holds the app's collections |
 | `FIREBASE_PROJECT_ID` | Optional. Firebase project whose tokens are accepted; defaults to `insta-sohor` |
 | `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET` | Optional. Without all three, photo upload is off |
+| `ADMIN_UIDS` | Optional. Comma-separated Firebase uids of the admins; without it nobody can open the moderation page |
 | `PORT` | Optional. Defaults to `5000` |
 
 ## Data migration
@@ -106,14 +120,24 @@ Vercel deploys every push to `main`. Set the environment variables in the Vercel
 
 ## Roadmap
 
-Live today: profiles, photo and text posts, likes, comments, follow and a Following feed.
+Live today:
+
+- Profiles, photo and text posts, likes, comments, follow and a Following feed
+- **Safety:** report posts, comments and profiles; a moderation page for the admin; block people
+- **Account:** delete your own account with everything in it
+- **Finding people:** search by name or username
 
 Planned next, in this order:
 
-1. **Safety:** report posts, comments and profiles; a moderation page for the admin; block people.
-2. **Privacy and account:** privacy policy and terms; delete your own account with everything in it.
-3. **Finding people:** search by name or username; follow straight from a post.
-4. **Notifications:** likes, comments and new followers.
+1. **Privacy policy and terms:** public pages, linked from the footer and the sign-up form.
+2. **Follow from a post:** a follow button next to the author's name, without opening the profile.
+3. **Notifications:** likes, comments and new followers.
+
+Later, not scheduled yet:
+
+- Private accounts, with follow requests to approve
+- Suspend or ban an account from the moderation page
+- A full results page for people search
 
 ## Author
 
